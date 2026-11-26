@@ -3,28 +3,32 @@
   <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="color-scheme" content="dark light" />
     <title>Eye</title>
+    <link rel="stylesheet" href="fonts/dmsans.css" />
+    <link rel="stylesheet" href="theme.css" />
     <link rel="stylesheet" href="panel.css" />
   </head>
   <body>
     <header class="top">
-      <div class="brand">
-        <img src="icons/icon48.png" alt="" width="22" height="22" />
-        <b>Eye</b>
-        <span id="helperDot" class="hdot" title="Agent helper"></span>
+      <div class="bar1">
+        <div class="brand">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M2.5 12C5 7.8 8.2 5.75 12 5.75S19 7.8 21.5 12C19 16.2 15.8 18.25 12 18.25S5 16.2 2.5 12Z" /><circle cx="12" cy="12" r="3.1" /></svg>
+          <b>Eye</b>
+          <span id="helperDot" class="hdot" title="Agent helper"></span>
+        </div>
+        <div class="quick">
+          <button data-start="eye-mode" title="Make the whole page editable (⌥⇧E)">Eye mode</button>
+          <button data-start="pick-code" title="Pick any part of the page (⌥⇧C)">Pick</button>
+          <button data-view="map" title="Every page this site has">Map</button>
+        </div>
       </div>
-      <div class="quick">
-        <button data-start="eye-mode" title="Make the whole page editable (⌥⇧E)">Eye mode</button>
-        <button data-start="pick-code" title="Pick any part of the page (⌥⇧C)">Pick</button>
-        <button data-start="select-media" title="Select pictures and videos (⌥⇧M)">Select</button>
-      </div>
+      <nav class="tabs" role="tablist">
+        <button role="tab" data-tab="bin" class="on">Bin<span id="binCount" class="count"></span></button>
+        <button role="tab" data-tab="agents">Agents<span id="runCount" class="count"></span></button>
+        <button role="tab" data-tab="settings">Settings</button>
+      </nav>
     </header>
-    <nav class="tabs" role="tablist">
-      <button role="tab" data-tab="bin" class="on">Bin <span id="binCount" class="count"></span></button>
-      <button role="tab" data-tab="agents">Agents <span id="runCount" class="count"></span></button>
-      <button role="tab" data-tab="map">Map</button>
-      <button role="tab" data-tab="settings">Settings</button>
-    </nav>
 
     <main>
       <!-- BIN -->
@@ -33,12 +37,21 @@
         <div id="binGrid" class="grid"></div>
         <div id="binEmpty" class="empty" hidden>
           <p><b>Your bin is empty.</b></p>
-          <p>Hover any picture or video and hit <kbd>Bin</kbd>. Highlight text for the same. <kbd>⌥⇧M</kbd> picks many at once.</p>
+          <p><kbd>⌥</kbd>-click any picture or video, or highlight text and press <kbd>`</kbd>: it's attached in the bar, and <kbd>/bin</kbd> keeps it here. Right-click anything for <kbd>Add to Eye bin</kbd>.</p>
         </div>
       </section>
 
       <!-- AGENTS -->
       <section id="tab-agents" class="tab">
+        <div class="card" id="hubCard">
+          <div class="row between hubhead"><h3>Your agents</h3><span class="sm" id="hubStatus"></span></div>
+          <p class="sm" id="hubNote"></p>
+          <div id="hubRoster"></div>
+          <div id="hubAsks"></div>
+          <div id="hubLog" class="chat" aria-live="polite"></div>
+          <input id="hubInput" placeholder="@NAME words · /yes · /no why · /who" autocomplete="off" spellcheck="false" aria-label="Tell your agents" />
+          <div class="sm" id="hubMsg" role="status"></div>
+        </div>
         <div id="helperCard" class="card"></div>
         <div class="card">
           <h3>New task</h3>
@@ -47,14 +60,121 @@
           <label class="tog"><input type="checkbox" id="taskPage" checked /> Let it see the current page</label>
           <div class="row"><span class="grow sm" id="taskMsg"></span><button class="btn go" id="taskRun">Run</button></div>
         </div>
-        <div class="row between"><h3 class="h">Runs</h3><button class="link" id="clearRuns">Clear finished</button></div>
+        <div class="row between listhead"><h3>Runs</h3><button class="link" id="clearRuns">Clear finished</button></div>
         <div id="runList"></div>
       </section>
 
-      <!-- MAP -->
-      <section id="tab-map" class="tab">
+      <!-- SETTINGS -->
+      <section id="tab-settings" class="tab">
+        <!-- Your agents (daimon): linking happens here and nowhere else (the bar only points here). -->
+        <div class="card" id="linkCard">
+          <h3>Your agents</h3>
+          <div id="linkForm">
+            <div class="row top0">
+              <input id="linkCode" placeholder="Icarus save code, like ABCD-EFGH-JKLM" autocomplete="off" spellcheck="false" aria-label="Icarus save code" />
+              <input id="linkKey" type="password" placeholder="Owner key" autocomplete="new-password" spellcheck="false" aria-label="Owner key" hidden />
+              <button class="btn go" id="linkGo">Link</button>
+            </div>
+            <p class="sm" id="linkMsg" role="status"></p>
+            <button class="link" id="linkSwap">Use an owner key instead</button>
+            <div class="row fresh">
+              <button class="btn" id="linkFresh">Start fresh</button>
+              <span class="sm grow">No Icarus? A new space of your own, added to Claude Code on this Mac.</span>
+            </div>
+            <p class="sm warn" id="freshWarn" hidden>This Mac already reports to a daimon hub. Starting fresh moves your agents to a new, empty space.</p>
+            <p class="sm" id="freshReplace" hidden>Claude Code's current daimon setting is replaced · to go back, run daimon's own setup again</p>
+            <p class="sm warn" id="leaveWarn" hidden>This space has no save code: once Eye leaves it, it's gone for good.</p>
+            <button class="link" id="armCancel" hidden>Keep it as it is</button>
+          </div>
+          <div class="row between">
+            <span class="sm grow" id="linkStatus" role="status"></span>
+            <span class="links"><button class="link" id="linkMore" hidden>Link another</button><button class="link" id="linkUnlink" hidden>Unlink</button></span>
+          </div>
+          <p class="sm" id="linkHint"></p>
+          <p class="sm" id="linkNote" hidden>daimon is in Claude Code on this Mac now: a session shows up in Agents and the bar once it checks in (restart the ones already open).</p>
+          <p class="sm warn" id="unlinkWarn" hidden>This space has no save code: once Eye leaves it, it's gone for good.</p>
+        </div>
+        <div class="card" id="claudeCard">
+          <h3>Claude</h3>
+          <div class="row between top0"><span class="sm grow" id="claudeStatus">checking…</span><button class="btn go" id="claudeSignIn" hidden>Sign in</button></div>
+          <div class="cmdline" id="claudeInstall" hidden><code>npm install -g @anthropic-ai/claude-code</code><button class="link" data-copy="npm install -g @anthropic-ai/claude-code">Copy</button></div>
+          <p class="sm" id="claudeMsg" role="status"></p>
+        </div>
+        <div class="card" id="codexCard">
+          <h3>Codex</h3>
+          <div class="row between top0"><span class="sm grow" id="codexStatus">checking…</span><button class="btn go" id="codexSignIn" hidden>Sign in</button></div>
+          <div class="cmdline" id="codexInstall" hidden><code>npm install -g @openai/codex</code><button class="link" data-copy="npm install -g @openai/codex">Copy</button></div>
+          <p class="sm" id="codexMsg" role="status"></p>
+          <label class="tog"><input type="checkbox" id="setWebSearch" /> Let it search the web</label>
+          <p class="sm">Codex runs sandboxed: its shell and anything it writes stay in its run folder, with the network off and no approval prompts, and “Let it run terminal commands” doesn't widen that. It can still read files on this Mac, and Eye's page tools (opening tabs, running page scripts, saving) still reach the web through Chrome.</p>
+        </div>
         <div class="card">
-          <div class="row between"><div class="sm" id="mapSite">—</div><button class="btn go" id="mapScan">Scan site</button></div>
+          <div class="row between top0">
+            <h3>Agents run on</h3>
+            <div class="seg" id="setEngine" role="radiogroup" aria-label="Agents run on">
+              <button role="radio" data-engine="claude">Claude</button>
+              <button role="radio" data-engine="codex">Codex</button>
+            </div>
+          </div>
+          <p class="sm warn" id="engineNote" hidden>Codex isn't installed yet · Eye's agents can't start until it is.</p>
+        </div>
+        <div class="card" id="lookCard">
+          <h3>Look</h3>
+          <div class="row between top0">
+            <span>Theme</span>
+            <div class="seg" id="setTheme" role="radiogroup" aria-label="Theme">
+              <button role="radio" data-theme-value="auto" title="Follow the system">Auto</button>
+              <button role="radio" data-theme-value="dark">Dark</button>
+              <button role="radio" data-theme-value="light">Light</button>
+            </div>
+          </div>
+          <label class="tog"><input type="checkbox" id="setKeepBar" /> Keep the bar open</label>
+          <label class="tog"><input type="checkbox" id="setRipples" /> Show clicks in recordings</label>
+          <div class="row between mic">
+            <span class="grow" title="For /record mic">Microphone <span class="sm" id="micState"></span></span>
+            <button class="btn" id="micAllow" hidden>Allow microphone</button>
+          </div>
+          <p class="sm" id="micMsg" role="status"></p>
+          <p class="sm" id="micHelp" hidden>Chrome blocked it for Eye. To unblock it, open Eye's site settings and set Microphone to Allow. <button class="link" id="micSettings">Open Eye's site settings</button></p>
+        </div>
+        <div class="card">
+          <h3>Accounts</h3>
+          <div class="acct" id="acctSbm"></div>
+          <div class="acct" id="acctBrn"></div>
+          <p class="sm">Sending to the BRN admin inbox works without an account. These go with it:</p>
+          <div class="row"><input id="idName" placeholder="Your name" /><input id="idEmail" placeholder="Your email" type="email" /></div>
+          <div class="row"><span class="grow sm" id="idMsg"></span><button class="btn" id="idSave">Save</button></div>
+        </div>
+        <div class="card">
+          <h3>Agent</h3>
+          <p class="sm">Eye's agents run on this Mac through Eye's helper. They can read and change the page you're on, save to your boards and BRN, and work with files in their own run folder (<code>~/Eye/runs</code>).</p>
+          <label class="tog"><input type="checkbox" id="setCommands" /> Let it run terminal commands too</label>
+          <p class="sm warn" id="cmdWarn" hidden>Web pages can contain text meant to trick an agent. With commands on, a trick could run things on your Mac. Turn it on only for tasks you watch.</p>
+          <div class="row"><span class="sm nowrap">Claude model</span>
+            <select id="setModel">
+              <option value="">Your Claude Code default</option>
+              <option value="fable">Fable</option>
+              <option value="opus">Opus</option>
+              <option value="sonnet">Sonnet</option>
+              <option value="haiku">Haiku (fastest)</option>
+            </select>
+          </div>
+        </div>
+        <div class="card">
+          <h3>Shortcuts</h3>
+          <!-- The backtick, then Chrome's own shortcuts as they're set now (panel.js fills them in). -->
+          <ul class="keys" id="keys">
+            <li><kbd>`</kbd> Open the bar (not while you type in a field)</li>
+          </ul>
+          <button class="link" id="openShortcuts">Change shortcuts</button>
+        </div>
+      </section>
+
+      <!-- MAP: a view, not a tab. Opens from the context menu, the Map button, or (later) the bar's /map. -->
+      <section id="tab-map" class="tab">
+        <div class="viewhead"><button class="link" id="mapBack">← Back</button><span class="label">Site map</span></div>
+        <div class="card">
+          <div class="row between"><div id="mapSite">—</div><button class="btn go" id="mapScan">Scan site</button></div>
           <div id="mapStats" class="stats"></div>
           <div class="row">
             <input id="mapFilter" placeholder="Filter pages…" />
@@ -68,48 +188,6 @@
           <p class="sm" id="mapNote"></p>
         </div>
         <div id="mapList"></div>
-      </section>
-
-      <!-- SETTINGS -->
-      <section id="tab-settings" class="tab">
-        <div class="card">
-          <h3>Accounts</h3>
-          <div class="acct" id="acctSbm"></div>
-          <div class="acct" id="acctBrn"></div>
-          <p class="sm">Sending to the BRN admin inbox works without an account. These go with it:</p>
-          <div class="row"><input id="idName" placeholder="Your name" /><input id="idEmail" placeholder="Your email" type="email" /></div>
-          <div class="row"><span class="grow sm" id="idMsg"></span><button class="btn" id="idSave">Save</button></div>
-        </div>
-        <div class="card">
-          <h3>On every page</h3>
-          <label class="tog"><input type="checkbox" id="setHover" /> Bin · Ask · Send buttons on pictures and videos</label>
-          <label class="tog"><input type="checkbox" id="setPill" /> Buttons when you highlight text</label>
-        </div>
-        <div class="card">
-          <h3>Agent</h3>
-          <p class="sm">Runs with Claude Code on this Mac through Eye's helper. It can read and change the page you're on, save to your boards and BRN, and work with files in its own run folder (<code>~/Eye/runs</code>).</p>
-          <label class="tog"><input type="checkbox" id="setCommands" /> Let it run terminal commands too</label>
-          <p class="sm warn" id="cmdWarn" hidden>Web pages can contain text meant to trick an agent. With commands on, a trick could run things on your Mac. Turn it on only for tasks you watch.</p>
-          <div class="row"><span class="sm">Model</span>
-            <select id="setModel">
-              <option value="">Your Claude Code default</option>
-              <option value="fable">Fable</option>
-              <option value="opus">Opus</option>
-              <option value="sonnet">Sonnet</option>
-              <option value="haiku">Haiku (fastest)</option>
-            </select>
-          </div>
-        </div>
-        <div class="card">
-          <h3>Shortcuts</h3>
-          <ul class="keys">
-            <li><kbd>⌥⇧Y</kbd> Open Eye</li>
-            <li><kbd>⌥⇧E</kbd> Eye mode</li>
-            <li><kbd>⌥⇧C</kbd> Pick a piece of the page</li>
-            <li><kbd>⌥⇧M</kbd> Select media</li>
-          </ul>
-          <button class="link" id="openShortcuts">Change shortcuts</button>
-        </div>
       </section>
     </main>
 

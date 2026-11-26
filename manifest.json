@@ -35,12 +35,32 @@
     "activeTab",
     "sidePanel",
     "notifications",
-    "userScripts"
+    "userScripts",
+    "alarms",
+    "tabCapture",
+    "offscreen"
   ],
   "host_permissions": [
     "<all_urls>"
   ],
+  "web_accessible_resources": [
+    {
+      "resources": ["bar.html", "bar.js", "bar.css", "theme.css", "lib/theme.js", "lib/route.js", "lib/agents-ui.js", "fonts/*", "page/*"],
+      "matches": ["<all_urls>"],
+      "use_dynamic_url": true
+    }
+  ],
   "content_scripts": [
+    {
+      "matches": [
+        "http://*/*",
+        "https://*/*"
+      ],
+      "js": [
+        "animate-early.js"
+      ],
+      "run_at": "document_start"
+    },
     {
       "matches": [
         "http://*/*",
@@ -71,11 +91,14 @@
       },
       "description": "Pick a piece of the page"
     },
-    "select-media": {
+    "record-tab": {
       "suggested_key": {
-        "default": "Alt+Shift+M"
+        "default": "Alt+Shift+R"
       },
-      "description": "Select media on the page"
+      "description": "Record this tab"
+    },
+    "open-bar": {
+      "description": "Open the bar"
     }
   },
   "minimum_chrome_version": "120"

@@ -1,4 +1,9 @@
-// Eye — side panel: Bin, Agents, Map, Settings.
+// Eye — side panel: Bin, Agents, Settings, and the site map as a view.
+import { watchTheme } from "./lib/theme.js";
+import { HUB_GLYPH } from "./lib/agents-ui.js";
+import { initSettings } from "./settings.js";
+
+watchTheme(document.documentElement);
 const $ = (s) => document.querySelector(s);
 const $$ = (s) => [...document.querySelectorAll(s)];
 
@@ -34,18 +39,25 @@ const host = (u) => {
   }
 };
 
-// ---------- tabs ----------
+// ---------- tabs (Bin · Agents · Settings) and views (the map) ----------
+let settings = null; // settings.js, wired in below
+const VIEWS = ["map"];
 let current = "bin";
+let lastTab = "bin"; // where a view's back link goes
 function showTab(name) {
+  if (!$(`#tab-${name}`)) name = "bin";
   current = name;
+  if (!VIEWS.includes(name)) lastTab = name;
   $$(".tabs button").forEach((b) => b.classList.toggle("on", b.dataset.tab === name));
   $$(".tab").forEach((t) => t.classList.toggle("on", t.id === `tab-${name}`));
   updateActions();
-  if (name === "agents") refreshHelper();
+  if (name === "agents") refreshHelper(), loadAgents();
   if (name === "map") refreshMapSite();
-  if (name === "settings") loadSettings();
+  if (name === "settings") settings?.openSettings();
 }
 $$(".tabs button").forEach((b) => b.addEventListener("click", () => showTab(b.dataset.tab)));
+$$("[data-view]").forEach((b) => b.addEventListener("click", () => showTab(b.dataset.view)));
+$("#mapBack").addEventListener("click", () => showTab(lastTab));
 async function takePanelTab() {
   const got = await chrome.storage.session.get("eye.panelTab").catch(() => ({}));
   if (got["eye.panelTab"]) {
@@ -57,7 +69,7 @@ chrome.storage.onChanged.addListener((changes, area) => {
   if (area === "session" && changes["eye.panelTab"]?.newValue) takePanelTab();
 });
 
-$$(".quick button").forEach((b) =>
+$$(".quick button[data-start]").forEach((b) =>
   b.addEventListener("click", async () => {
     try {
       await ask({ type: "startOnTab", action: b.dataset.start });
@@ -69,7 +81,7 @@ $$(".quick button").forEach((b) =>
 function flash(text) {
   let t = $("#panelToast");
   if (!t) {
-    t = el("div", { id: "panelToast", style: "position:fixed;left:12px;right:12px;bottom:12px;z-index:50;background:#1c1c20;border:1px solid rgba(255,255,255,.14);border-radius:12px;padding:10px 12px;font-size:12.5px;box-shadow:0 10px 30px rgba(0,0,0,.5)" });
+    t = el("div", { id: "panelToast", class: "toast", role: "status" });
     document.body.append(t);
   }
   t.textContent = text;
@@ -148,6 +160,7 @@ function renderBin() {
 
 // ----- footer actions for selected bin items -----
 let dests = null;
+let destsLoading = null;
 async function loadDests() {
   dests = await ask({ type: "destinations" });
   const sel = $("#dest");
@@ -176,7 +189,11 @@ function updateActions() {
   $("#taskItemsLabel").textContent = n ? `Include ${n} selected bin item${n === 1 ? "" : "s"}` : "Include selected bin items (none selected)";
   $("#taskItems").disabled = !n;
   if (!n) $("#taskItems").checked = false;
-  if (n && !dests) loadDests().catch((e) => ($("#actMsg").textContent = e.message));
+  // Fill the destinations once there's something to send (Settings also sets `dests`, without filling them).
+  if (n && !$("#dest").options.length && !destsLoading)
+    destsLoading = loadDests()
+      .catch((e) => ($("#actMsg").textContent = e.message))
+      .finally(() => (destsLoading = null));
 }
 $("#selClear").addEventListener("click", () => {
   selected.clear();
@@ -225,6 +242,8 @@ $("#askSel").addEventListener("keydown", (e) => e.key === "Enter" && $("#askSelG
 
 // ---------- agents ----------
 let runs = [];
+// Status by glyph, not colour: ● working · ◐ waiting on you · ○ idle · ! failed.
+const GLYPH = { starting: "●", running: "●", waiting: "◐", error: "!" };
 async function refreshHelper() {
   const card = $("#helperCard");
   let h;
@@ -282,8 +301,8 @@ function renderRuns() {
           return el(
             "div",
             { class: "run" },
-            el("div", { class: "head" }, el("span", { class: `pillst ${r.status}`, text: r.status }), el("span", { class: "p", text: r.prompt })),
-            el("div", { class: "sm", text: `${r.pageTitle || host(r.pageUrl) || "No page"} · ${ago(r.startedAt)}${r.costUsd != null ? ` · $${r.costUsd.toFixed(3)}` : ""}${r.element ? ` · ${r.element.label}` : ""}` }),
+            el("div", { class: "head" }, el("span", { class: `pillst ${r.status}`, text: `${GLYPH[r.status] || "○"} ${r.status}` }), el("span", { class: "p", text: r.prompt })),
+            el("div", { class: "sm", text: `${r.name ? `${r.name} · ` : ""}${r.pageTitle || host(r.pageUrl) || "No page"} · ${ago(r.startedAt)}${r.costUsd != null ? ` · $${r.costUsd.toFixed(3)}` : ""}${r.element ? ` · ${r.element.label}` : ""}` }),
             r.items?.some((i) => i.thumb) ? el("div", { class: "thumbs" }, r.items.filter((i) => i.thumb).slice(0, 8).map((i) => el("img", { src: i.thumb, alt: "" }))) : null,
             r.result ? el("div", { class: "result", text: r.result }) : null,
             r.error && r.status !== "done" ? el("div", { class: "result bad", text: r.error }) : null,
@@ -298,7 +317,7 @@ function renderRuns() {
             ),
           );
         })
-      : [el("p", { class: "sm", text: "No runs yet. Hover any picture and hit Ask, pick a piece of a page, or type a task above." })]),
+      : [el("p", { class: "sm", text: "No runs yet · press ` on a page and type, or write a task above" })]),
   );
 }
 $("#taskRun").addEventListener("click", async () => {
@@ -319,6 +338,96 @@ $("#taskRun").addEventListener("click", async () => {
 });
 $("#taskPrompt").addEventListener("keydown", (e) => e.key === "Enter" && (e.metaKey || e.ctrlKey) && $("#taskRun").click());
 $("#clearRuns").addEventListener("click", () => ask({ type: "agent:clear" }).then(loadRuns));
+
+// ---------- your agents (daimon) ----------
+// The hub's agents, their questions and what they said, from the service worker
+// (agents.js). The line below only takes @NAME and daimon's own commands: the worker
+// routes it (plain text is for Eye's agents, in the bar, and is never handed to the hub).
+let hub = null;
+async function loadAgents() {
+  // (not ask(): this answer carries an `error` of its own — the hub's — and is still an answer)
+  const r = await chrome.runtime.sendMessage({ type: "agents:state" }).catch(() => null);
+  if (!r || !("linked" in r)) return; // the worker is restarting; its next broadcast brings it back
+  hub = r;
+  renderAgents();
+  settings?.renderLink();
+}
+function renderAgents() {
+  const s = hub;
+  $("#hubStatus").textContent = !s.linked ? "not linked" : s.connected ? "● connected" : s.error ? "○ offline" : "○ connecting";
+  const note = $("#hubNote");
+  note.className = s.error ? "sm bad" : "sm";
+  if (!s.linked) note.replaceChildren("Link your agents in ", el("button", { class: "link", text: "Settings", onclick: () => showTab("settings") }), " to see your Claude Code sessions here.");
+  else note.textContent = s.error || s.hint || "";
+  $("#hubRoster").replaceChildren(
+    ...s.agents.map((a) =>
+      el(
+        "div",
+        { class: "agent" },
+        el("span", { class: "g", text: HUB_GLYPH[a.status] || "○", "aria-hidden": "true" }),
+        el("b", { text: a.name }),
+        el("span", { class: "sm", text: [a.status, a.task].filter(Boolean).join(" · ") }),
+        el("button", { class: "link", text: "stop", title: `Stop ${a.name}`, onclick: () => hubSend(`/stop ${a.id}`, `/stop ${a.name}`) }),
+        el("button", { class: "link", text: "dismiss", title: `Send ${a.name} home`, onclick: () => hubSend(`/dismiss ${a.id}`, `/dismiss ${a.name}`) }),
+      ),
+    ),
+  );
+  $("#hubAsks").replaceChildren(
+    ...s.approvals.map((ap) =>
+      el(
+        "div",
+        { class: "ask" },
+        el("span", { class: "g", text: "◐", "aria-hidden": "true" }),
+        el("b", { text: ap.name }),
+        el("span", { class: "t", text: ap.title }),
+        // A question's options are answers (each one approves with it); a real refusal is always
+        // there too, called "deny" when "no" is already one of the answers.
+        ...(ap.options.length ? ap.options : ["yes"]).map((o) => el("button", { class: "link", text: o, onclick: () => hubAnswer(ap.id, true, ap.options.length ? o : "") })),
+        el("button", { class: "link deny", text: ap.options.some((o) => /^no$/i.test(String(o).trim())) ? "deny" : "no", title: "Refuse", onclick: () => hubAnswer(ap.id, false) }),
+      ),
+    ),
+  );
+  const log = $("#hubLog");
+  const atEnd = log.scrollTop + log.clientHeight >= log.scrollHeight - 8;
+  log.replaceChildren(
+    ...(s.lines.length
+      ? s.lines.slice(-120).map((l) => el("div", { class: `ln k-${l.kind}` }, el("span", { class: "who", text: l.who }), el("span", { class: "t", text: l.text })))
+      : s.linked
+        ? [el("p", { class: "sm empty", text: "What your agents say shows here." })]
+        : []),
+  );
+  if (atEnd) log.scrollTop = log.scrollHeight;
+}
+const hubMsg = (text) => ($("#hubMsg").textContent = text);
+/** One line for the hub, as typed (the worker routes it) → its answer, or null. */
+async function hubSend(line, shown = line) {
+  hubMsg(`${shown} …`);
+  try {
+    const r = await ask({ type: "agents:command", line });
+    hubMsg(r.lines.join("\n"));
+    return r;
+  } catch (e) {
+    hubMsg(e.message);
+    return null;
+  }
+}
+async function hubAnswer(approvalId, allow, answer = "") {
+  try {
+    hubMsg((await ask({ type: "agents:answer", approvalId, allow, answer })).lines.join("\n"));
+  } catch (e) {
+    hubMsg(e.message);
+  }
+}
+$("#hubInput").addEventListener("keydown", async (e) => {
+  if (e.key !== "Enter" || e.isComposing) return;
+  const input = e.target;
+  const line = input.value.trim();
+  if (!line) return hubMsg("");
+  const r = await hubSend(line);
+  if (r?.sent && input.value.trim() === line) input.value = "";
+});
+// While the panel is open, keep the worker (and so the hub's live feed) up.
+setInterval(() => document.visibilityState === "visible" && chrome.runtime.sendMessage({ type: "agents:ping" }).catch(() => {}), 20000);
 
 // ---------- map ----------
 let mapData = null;
@@ -437,37 +546,9 @@ function renderMap() {
 chrome.tabs.onActivated.addListener(() => current === "map" && refreshMapSite());
 chrome.tabs.onUpdated.addListener((_id, info) => info.url && current === "map" && refreshMapSite());
 
-// ---------- settings ----------
-async function loadSettings() {
-  const st = await ask({ type: "state" });
-  dests = st;
-  const acct = (id, app, name, a, extra) =>
-    $(id).replaceChildren(
-      el("div", { class: "who" }, el("b", { text: name }), el("span", { class: "sm", text: a.signedIn ? `${a.email}${extra || ""}` : app === "brn" ? "Admins sign in for Files" : "Sign in for your boards" })),
-      el("button", { class: a.signedIn ? "btn" : "btn go", text: a.signedIn ? "Sign out" : "Sign in", onclick: () => ask({ type: a.signedIn ? "signOut" : "signIn", app }).then(loadSettings).catch((e) => flash(e.message)) }),
-    );
-  acct("#acctSbm", "sbm", "Storyboardmore", st.accounts.sbm);
-  acct("#acctBrn", "brn", "BRN PRODUCTIONS", st.accounts.brn, st.accounts.brn.admin ? " · admin" : "");
-  $("#idName").value = st.settings.identity?.name || "";
-  $("#idEmail").value = st.settings.identity?.email || "";
-  $("#setHover").checked = !!st.settings.hoverChips;
-  $("#setPill").checked = !!st.settings.selectionPill;
-  $("#setCommands").checked = !!st.settings.allowCommands;
-  $("#cmdWarn").hidden = !st.settings.allowCommands;
-  $("#setModel").value = st.settings.model || "";
-}
-$("#idSave").addEventListener("click", async () => {
-  await ask({ type: "settings", patch: { identity: { name: $("#idName").value.trim(), email: $("#idEmail").value.trim() } } });
-  $("#idMsg").textContent = "Saved.";
-});
-$("#setHover").addEventListener("change", (e) => ask({ type: "settings", patch: { hoverChips: e.target.checked } }));
-$("#setPill").addEventListener("change", (e) => ask({ type: "settings", patch: { selectionPill: e.target.checked } }));
-$("#setCommands").addEventListener("change", (e) => {
-  $("#cmdWarn").hidden = !e.target.checked;
-  ask({ type: "settings", patch: { allowCommands: e.target.checked } });
-});
-$("#setModel").addEventListener("change", (e) => ask({ type: "settings", patch: { model: e.target.value } }));
-$("#openShortcuts").addEventListener("click", () => chrome.tabs.create({ url: "chrome://extensions/shortcuts" }));
+// ---------- settings: settings.js ----------
+settings = initSettings({ $, $$, el, ask, flash, showTab, current: () => current, hub: () => hub, loadAgents, setDests: (x) => (dests = x) });
+settings.startMicTab();
 
 // ---------- live updates ----------
 chrome.runtime.onMessage.addListener((msg) => {
@@ -476,10 +557,23 @@ chrome.runtime.onMessage.addListener((msg) => {
     clearTimeout(loadRuns.timer);
     loadRuns.timer = setTimeout(loadRuns, 150);
   }
-  if (msg?.type === "helper:changed") $("#helperDot").className = `hdot ${msg.connected ? "on" : "off"}`;
+  if (msg?.type === "helper:changed") {
+    $("#helperDot").className = `hdot ${msg.connected ? "on" : "off"}`;
+    if (msg.connected && current === "settings" && settings?.authFailed()) settings.loadAuth(); // (the helper just came up)
+  }
+  // A scan /map started is done: the map view shows it, if it's showing that site.
+  if (msg?.type === "map:changed" && current === "map" && msg.origin === siteOrigin) {
+    mapData = null;
+    refreshMapSite();
+  }
+  if (msg?.type === "agents:changed" || msg?.type === "chat:line") {
+    clearTimeout(loadAgents.timer);
+    loadAgents.timer = setTimeout(loadAgents, 80);
+  }
 });
 
 loadBin();
 loadRuns();
 refreshHelper();
+loadAgents();
 takePanelTab();

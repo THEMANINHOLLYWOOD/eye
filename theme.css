@@ -1,0 +1,53 @@
+/* Eye's look, shared by the side panel and the bar (after inchipala.com).
+   Tokens only: every colour Eye draws comes from here, and there is no accent.
+   Pick a theme with data-theme="dark" | "light" on the root element (lib/theme.js
+   does it from settings); with no attribute the system's light/dark wins. */
+
+:root {
+  --eye-font: "DM Sans", system-ui, sans-serif;
+  --eye-radius-bar: 29px;
+  --eye-radius-card: 16px;
+  --eye-dur: 180ms;
+  --eye-ease: cubic-bezier(0.2, 0.7, 0.2, 1);
+}
+
+/* Dark: the default. */
+:root,
+[data-theme="dark"] {
+  --eye-bg: oklch(0.135 0.006 60);
+  --eye-fg: oklch(0.96 0.005 80);
+  --eye-muted: oklch(0.68 0.012 70);
+  --eye-hairline: oklch(1 0 0 / 0.12);
+  --eye-raise: oklch(0.18 0.006 60);
+  --eye-scrim: oklch(0 0 0 / 0.3); /* dims the page around something Eye asks you to look at (an area shot's box) */
+  color-scheme: dark;
+}
+
+/* Light: when asked for, or when the system is light and nothing was asked for. */
+[data-theme="light"] {
+  --eye-bg: oklch(0.975 0.004 80);
+  --eye-fg: oklch(0.17 0.006 60);
+  --eye-muted: oklch(0.46 0.010 70);
+  --eye-hairline: oklch(0 0 0 / 0.10);
+  --eye-raise: oklch(0.995 0.002 80);
+  --eye-scrim: oklch(0 0 0 / 0.2);
+  color-scheme: light;
+}
+@media (prefers-color-scheme: light) {
+  :root:not([data-theme]) {
+    --eye-bg: oklch(0.975 0.004 80);
+    --eye-fg: oklch(0.17 0.006 60);
+    --eye-muted: oklch(0.46 0.010 70);
+    --eye-hairline: oklch(0 0 0 / 0.10);
+    --eye-raise: oklch(0.995 0.002 80);
+    --eye-scrim: oklch(0 0 0 / 0.2);
+    color-scheme: light;
+  }
+}
+
+/* No motion for people who asked for none. */
+@media (prefers-reduced-motion: reduce) {
+  :root {
+    --eye-dur: 0ms;
+  }
+}

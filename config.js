@@ -21,4 +21,9 @@ globalThis.EYE_CONFIG = {
   },
   // The helper that runs Claude Code on this Mac (eye-helper/server.mjs).
   helperUrl: "http://127.0.0.1:47823",
+  // Animate (Andres's film-making app): "Send to Animate" opens it here and hands it the files.
+  animateUrl: "https://animate.inchipala.com",
+  // The daimon hub your Claude Code sessions check into (the one Icarus uses).
+  // Only the address: the owner key is yours, kept in chrome.storage.local.
+  daimonHub: "https://daimon-hub.fly.dev",
 };

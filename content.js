@@ -1,15 +1,34 @@
-// Eye — the in-page half.
+// Eye — the in-page half: the bar's core, on every page.
 //
-// Hover any picture or video for Bin / Ask / Send. Highlight text for the
-// same. Select mode (⌥⇧M) picks many pieces of media at once. The code picker
-// (⌥⇧C) lets you grab any element, edit its HTML or hand it to the agent.
-// Eye mode (⌥⇧E) makes the whole page editable — type over it, move and
-// delete things — then Done keeps the edits or Restore reloads the page.
-// The agent's page tools (read / edit / notify) run here too.
-// All UI lives in one shadow root so the site's CSS can't touch it.
+// The bar: a handle at the bottom centre that opens into Eye's bar (an extension iframe in a
+// closed shadow root; see "the bar" below and bar.js). ⌥-click a picture or video (or click one
+// while the bar is open) and it's attached; text selected when the bar opens comes with it.
+// Where the bar's iframe can't load, a quiet note points to the side panel instead.
+// The rest loads only when it's asked for, from page/: Eye mode and the code picker (⌥⇧E, ⌥⇧C,
+// /edit, /code: page/edit.js) and the screenshot helpers (/shot area, /shot full: page/shots.js).
+// The agent's page tools (read / edit / notify), the site map's link collection and the
+// recording's ripples run here too. Nothing else of Eye's is drawn on a page.
 (() => {
-  if (window.top !== window || window.__eyeLoaded) return;
-  window.__eyeLoaded = true;
+  if (window.top !== window) return;
+  // One Eye per page. One left here by an Eye that has since been reloaded or updated (its
+  // runtime gone) steps aside for this one, so re-injecting brings the bar back.
+  const prev = window.__eyeLoaded;
+  if (prev && !(typeof prev.alive === "function" && !prev.alive())) return;
+  try {
+    prev?.teardown?.();
+  } catch {
+    /* it's going anyway */
+  }
+  const runtime = chrome.runtime; // (this copy's own: a later Eye's doesn't make it live again)
+  const isAlive = () => {
+    try {
+      return !!runtime?.id;
+    } catch {
+      return false;
+    }
+  };
+  const me = { alive: isAlive, teardown: () => teardown() };
+  window.__eyeLoaded = me;
 
   // ---------- messaging ----------
   function ask(msg) {
@@ -31,12 +50,11 @@
     });
   }
 
-  let settings = { hoverChips: true, selectionPill: true };
-  ask({ type: "settings" }).then((s) => (settings = { ...settings, ...s })).catch(() => {});
-  chrome.storage?.onChanged?.addListener((changes) => {
-    const s = changes["eye.settings"]?.newValue;
-    if (s) settings = { ...settings, ...s };
-  });
+  // Settings come from the worker (asked for now, pushed as "settings:changed"): content
+  // scripts can't read chrome.storage, which holds things a site must never see. Only the
+  // ones this script uses come here, and it can't change any.
+  let settings = { clickRipples: false };
+  ask({ type: "page:settings" }).then((s) => (settings = { ...settings, ...s })).catch(() => {});
 
   // ---------- page facts + media (same picking rules as the clippers) ----------
   const abs = (u) => {
@@ -166,94 +184,6 @@
     return h ? `${h}:${String(m).padStart(2, "0")}:${sec}` : `${m}:${sec}`;
   };
 
-  // ---------- shadow UI ----------
-  const host = document.createElement("eye-ui");
-  host.setAttribute("contenteditable", "false");
-  host.style.cssText = "all:initial;position:fixed;inset:0;pointer-events:none;z-index:2147483647;";
-  const root = host.attachShadow({ mode: "open" });
-  (document.documentElement || document.body).appendChild(host);
-  const ours = (e) => e.composedPath().includes(host);
-
-  const style = document.createElement("style");
-  style.textContent = `
-    :host{all:initial}
-    *{box-sizing:border-box;font-family:ui-sans-serif,-apple-system,"SF Pro Text","Inter",system-ui,sans-serif}
-    .layer{position:fixed;inset:0;pointer-events:none}
-    button{font:inherit;cursor:pointer;border:0;background:none;color:inherit}
-    .glass{background:rgba(15,15,17,.94);color:#f4f3ee;border:1px solid rgba(255,255,255,.12);box-shadow:0 18px 50px rgba(0,0,0,.45),0 0 0 .5px rgba(0,0,0,.6);backdrop-filter:blur(18px);-webkit-backdrop-filter:blur(18px)}
-    .chips{position:fixed;display:none;gap:4px;padding:4px;border-radius:999px;pointer-events:auto;z-index:5}
-    .chips.on{display:flex}
-    .chip{display:inline-flex;align-items:center;gap:5px;height:28px;padding:0 11px;border-radius:999px;font-size:12px;font-weight:600;letter-spacing:.01em;white-space:nowrap;color:#f4f3ee;transition:background .12s,color .12s}
-    .chip:hover{background:#d7ff3a;color:#0b0b0d}
-    .chip svg{width:14px;height:14px;flex:none}
-    .chip.eye{padding:0 8px}
-    .card{position:fixed;width:360px;max-width:calc(100vw - 24px);border-radius:16px;pointer-events:auto;z-index:8;font-size:13px;line-height:1.4;animation:pop .14s ease-out}
-    @keyframes pop{from{transform:translateY(6px) scale(.98)}to{transform:none}}
-    @media (prefers-reduced-motion:reduce){.card{animation:none}}
-    .hd{display:flex;align-items:center;gap:8px;padding:12px 12px 8px 14px}
-    .hd b{font-size:13px;font-weight:700;letter-spacing:.02em}
-    .dot{width:8px;height:8px;border-radius:50%;background:#d7ff3a;flex:none}
-    .x{margin-left:auto;width:26px;height:26px;border-radius:8px;color:#a3a29c;font-size:16px;line-height:1}
-    .x:hover{background:rgba(255,255,255,.08);color:#fff}
-    .bd{padding:0 14px 14px}
-    .strip{display:flex;gap:6px;overflow-x:auto;margin-bottom:10px}
-    .strip img{height:64px;max-width:120px;object-fit:cover;border-radius:8px;background:#222;flex:none}
-    .strip .txt{font-size:12px;color:#c9c8c2;background:rgba(255,255,255,.06);border-radius:8px;padding:8px 10px;max-height:64px;overflow:hidden;flex:1 1 auto;min-width:0}
-    .strip .code{font-family:ui-monospace,"SF Mono",Menlo,monospace;font-size:11px}
-    textarea,input,select{width:100%;font:inherit;font-size:13px;color:#f4f3ee;background:rgba(255,255,255,.06);border:1px solid rgba(255,255,255,.14);border-radius:10px;padding:9px 10px;outline:none}
-    textarea:focus,input:focus,select:focus{border-color:#d7ff3a;box-shadow:0 0 0 3px rgba(215,255,58,.18)}
-    textarea{resize:vertical;min-height:74px}
-    select option,select optgroup{background:#18181b;color:#f4f3ee}
-    .mono{font-family:ui-monospace,"SF Mono",Menlo,monospace;font-size:11.5px;line-height:1.45}
-    .row{display:flex;gap:8px;align-items:center;margin-top:10px}
-    .grow{flex:1}
-    .quick{display:flex;flex-wrap:wrap;gap:6px;margin-top:8px}
-    .quick button{font-size:11.5px;padding:5px 9px;border-radius:999px;background:rgba(255,255,255,.07);color:#dcdbd5}
-    .quick button:hover{background:rgba(215,255,58,.18);color:#efffb5}
-    .btn{height:34px;padding:0 14px;border-radius:10px;font-weight:700;font-size:13px;background:rgba(255,255,255,.09)}
-    .btn:hover{background:rgba(255,255,255,.15)}
-    .btn.go{background:#d7ff3a;color:#0b0b0d}
-    .btn.go:hover{background:#e6ff7a}
-    .btn:disabled{opacity:.45;cursor:default}
-    .sm{font-size:11.5px;color:#a3a29c}
-    .sm a,.link{color:#d7ff3a;text-decoration:none;cursor:pointer}
-    .ok{color:#d7ff3a}.bad{color:#ff7b87}
-    label.tog{display:flex;align-items:center;gap:7px;font-size:12px;color:#c9c8c2;cursor:pointer;user-select:none}
-    label.tog input{width:auto;accent-color:#d7ff3a}
-    .status{display:inline-flex;align-items:center;gap:6px;font-size:11.5px;color:#a3a29c}
-    .status i{width:7px;height:7px;border-radius:50%;background:#6b6a66}
-    .status.on i{background:#7dff6a;box-shadow:0 0 8px #7dff6a}
-    .status.off i{background:#ff6a6a}
-    .toast{position:fixed;left:50%;bottom:84px;transform:translateX(-50%);padding:10px 14px;border-radius:12px;font-size:13px;pointer-events:auto;z-index:20;display:flex;gap:10px;align-items:center;max-width:min(560px,calc(100vw - 24px))}
-    .box{position:fixed;border:2px solid #d7ff3a;border-radius:6px;pointer-events:none;z-index:3;box-shadow:0 0 0 9999px rgba(0,0,0,0)}
-    .box.sel{border-color:#d7ff3a;background:rgba(215,255,58,.12)}
-    .box .n{position:absolute;top:-10px;left:-10px;min-width:22px;height:22px;border-radius:11px;background:#d7ff3a;color:#0b0b0d;font:700 12px/22px ui-sans-serif,system-ui;text-align:center;padding:0 6px}
-    .tag{position:fixed;pointer-events:none;z-index:4;background:#d7ff3a;color:#0b0b0d;font:600 11px/1 ui-monospace,Menlo,monospace;padding:4px 6px;border-radius:5px;white-space:nowrap;max-width:60vw;overflow:hidden;text-overflow:ellipsis}
-    .bar{position:fixed;left:50%;transform:translateX(-50%);display:flex;gap:6px;align-items:center;padding:6px 6px 6px 14px;border-radius:999px;pointer-events:auto;z-index:9;font-size:12.5px;white-space:nowrap}
-    .bar.top{top:14px}.bar.bottom{bottom:22px}
-    .badge{background:#d7ff3a;color:#0b0b0d;font-weight:800;font-size:11px;letter-spacing:.08em;padding:4px 8px;border-radius:999px}
-    .bar .btn{height:30px;padding:0 12px;font-size:12px;border-radius:999px}
-    .mini{position:fixed;display:flex;gap:2px;padding:3px;border-radius:10px;pointer-events:auto;z-index:9}
-    .mini button{font-size:11.5px;font-weight:600;padding:5px 8px;border-radius:7px}
-    .mini button:hover{background:#d7ff3a;color:#0b0b0d}
-    .crumbs{display:flex;flex-wrap:wrap;gap:3px;margin-bottom:8px}
-    .crumbs button{font:600 10.5px/1 ui-monospace,Menlo,monospace;padding:4px 6px;border-radius:5px;background:rgba(255,255,255,.07);color:#c9c8c2}
-    .crumbs button.cur{background:#d7ff3a;color:#0b0b0d}
-    .runs{position:fixed;right:16px;bottom:16px;width:360px;max-width:calc(100vw - 32px);display:flex;flex-direction:column;gap:8px;pointer-events:none;z-index:10}
-    .run{border-radius:14px;pointer-events:auto;padding:12px 12px 10px 14px;font-size:12.5px}
-    .run .p{font-weight:700;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-    .run .out{margin-top:6px;color:#dcdbd5;max-height:180px;overflow:auto;white-space:pre-wrap;word-break:break-word}
-    .run .act{margin-top:4px;color:#a3a29c;font:11px/1.4 ui-monospace,Menlo,monospace;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-    .pillst{font-size:10.5px;font-weight:800;letter-spacing:.06em;text-transform:uppercase;padding:3px 7px;border-radius:999px;background:rgba(255,255,255,.1)}
-    .pillst.running,.pillst.starting{background:#d7ff3a;color:#0b0b0d}
-    .pillst.error{background:#ff5a6a;color:#fff}
-    .shade{position:fixed;inset:0;pointer-events:auto;cursor:crosshair;z-index:2}
-  `;
-  root.append(style);
-  const layer = document.createElement("div");
-  layer.className = "layer";
-  root.append(layer);
-
   const el = (tag, attrs = {}, ...kids) => {
     const n = document.createElement(tag);
     for (const [k, v] of Object.entries(attrs)) {
@@ -266,48 +196,17 @@
     for (const kid of kids.flat()) if (kid != null && kid !== false) n.append(kid);
     return n;
   };
-  const svg = (d) => {
-    const s = document.createElementNS("http://www.w3.org/2000/svg", "svg");
-    s.setAttribute("viewBox", "0 0 24 24");
-    s.setAttribute("fill", "none");
-    s.setAttribute("stroke", "currentColor");
-    s.setAttribute("stroke-width", "2");
-    s.setAttribute("stroke-linecap", "round");
-    s.setAttribute("stroke-linejoin", "round");
-    for (const p of d.split("|")) {
-      const path = document.createElementNS("http://www.w3.org/2000/svg", "path");
-      path.setAttribute("d", p);
-      s.append(path);
-    }
-    return s;
-  };
-  const I = {
-    eye: "M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7S2 12 2 12z|M12 9a3 3 0 1 0 0 6 3 3 0 0 0 0-6z",
-    bin: "M12 5v14|M5 12h14",
-    ask: "M12 3l1.9 5.6L19.5 10l-5.6 1.9L12 17.5l-1.9-5.6L4.5 10l5.6-1.4z",
-    send: "M5 12h14|M13 6l6 6-6 6",
-    frame: "M3 7V5a2 2 0 0 1 2-2h2|M17 3h2a2 2 0 0 1 2 2v2|M21 17v2a2 2 0 0 1-2 2h-2|M7 21H5a2 2 0 0 1-2-2v-2|M10 9l5 3-5 3z",
-  };
-  const hide = (n) => n?.remove();
-
-  function toast(text, action) {
-    root.querySelectorAll(".toast").forEach(hide);
-    const t = el("div", { class: "toast glass" }, el("span", { text }));
-    if (action) t.append(el("a", { class: "link", text: action.label, onclick: action.run }));
-    layer.append(t);
-    setTimeout(() => hide(t), action ? 7000 : 3200);
-  }
 
   // ---------- capture ----------
-  const frames = () => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
+  // (a video frame the page won't let a canvas read: what's on screen there, Eye out of the picture)
   async function captureRect(rect, type = "image/png", quality = 0.95) {
-    host.style.visibility = "hidden";
-    await frames();
+    const sh = await getShots();
+    await sh.hide(true);
     let shot;
     try {
       shot = await ask({ type: "captureVisible" });
     } finally {
-      host.style.visibility = "";
+      sh.hide(false);
     }
     const img = new Image();
     img.src = shot.dataUrl;
@@ -389,7 +288,7 @@
 
   function mediaAt(x, y) {
     for (const n of document.elementsFromPoint(x, y)) {
-      if (n === host) continue;
+      if (n === barHost) continue;
       if (n instanceof HTMLVideoElement || n instanceof HTMLImageElement) return n;
       if (n.tagName === "PICTURE") return n.querySelector("img");
     }
@@ -399,417 +298,12 @@
     const r = n.getBoundingClientRect();
     return r.width >= 120 && r.height >= 90;
   };
-
-  // ---------- hover chips ----------
-  const chips = el("div", { class: "chips glass hoverbar" });
-  layer.append(chips);
-  let hoverTarget = null;
-  let hideTimer = 0;
-  let mode = null; // null | "select" | "pick" | "eye"
-
-  function chipBtn(icon, label, title, run) {
-    return el("button", {
-      class: "chip" + (label ? "" : " eye"),
-      title,
-      onmousedown: (e) => e.preventDefault(),
-      onclick: (e) => {
-        e.preventDefault();
-        e.stopPropagation();
-        run(e);
-      },
-    }, svg(icon), label ? document.createTextNode(label) : null);
-  }
-
-  function placeChips(target) {
-    const r = target.getBoundingClientRect();
-    if (!bigEnough(target) || r.bottom < 0 || r.top > innerHeight) return hideChips();
-    chips.replaceChildren(
-      chipBtn(I.bin, "Bin", "Add to your Eye bin", () => addToBin(target)),
-      chipBtn(I.ask, "Ask", "Ask the agent to do something with this", async () => openComposer({ clips: [await clipFor(target)], anchor: target })),
-      chipBtn(I.send, "Send", "Send to Storyboardmore or BRN", async () => openSend({ clips: [await clipFor(target)], anchor: target })),
-    );
-    chips.classList.add("on");
-    const w = chips.offsetWidth, h = chips.offsetHeight;
-    chips.style.left = `${Math.max(8, Math.min(innerWidth - w - 8, r.left + 10))}px`;
-    chips.style.top = `${Math.max(8, Math.min(innerHeight - h - 8, r.bottom - h - 10))}px`;
-    hoverTarget = target;
-  }
-  function hideChips() {
-    chips.classList.remove("on");
-    hoverTarget = null;
-  }
-  let lastMove = 0;
-  addEventListener(
-    "mousemove",
-    (e) => {
-      if (!settings.hoverChips || mode) return;
-      const now = performance.now();
-      if (now - lastMove < 70) return;
-      lastMove = now;
-      if (ours(e)) {
-        clearTimeout(hideTimer);
-        return;
-      }
-      const m = mediaAt(e.clientX, e.clientY);
-      if (m && m !== hoverTarget) {
-        clearTimeout(hideTimer);
-        placeChips(m);
-      } else if (!m && hoverTarget) {
-        clearTimeout(hideTimer);
-        hideTimer = setTimeout(hideChips, 280);
-      } else if (m) clearTimeout(hideTimer);
-    },
-    { passive: true, capture: true },
-  );
-  addEventListener("scroll", () => hoverTarget && placeChips(hoverTarget), { passive: true, capture: true });
-
-  async function addToBin(target) {
-    try {
-      const clip = target instanceof Element ? await clipFor(target) : target;
-      const item = await ask({ type: "bin:add", clip });
-      toast(`In your bin: ${item.title.slice(0, 60)}`, { label: "Open bin", run: () => ask({ type: "openPanel", tab: "bin" }) });
-    } catch (e) {
-      toast(e.message);
-    }
-  }
-
-  // ---------- highlight pill ----------
-  const pill = el("div", { class: "chips glass pill" });
-  layer.append(pill);
   const editableNode = (node) => {
     const n = node?.nodeType === 1 ? node : node?.parentElement;
     return !!n?.closest?.("input, textarea, [contenteditable=''], [contenteditable='true']");
   };
-  function showPill() {
-    const sel = getSelection();
-    const text = String(sel || "").trim();
-    if (mode || !settings.selectionPill || !sel || sel.isCollapsed || text.length < 3 || editableNode(sel.anchorNode)) return pill.classList.remove("on");
-    const rects = sel.getRangeAt(0).getClientRects();
-    const first = rects[0], last = rects[rects.length - 1];
-    if (!first) return pill.classList.remove("on");
-    pill.replaceChildren(
-      chipBtn(I.bin, "Bin", "Add the highlight to your bin", () => {
-        pill.classList.remove("on");
-        addToBin(selectionClip(text));
-      }),
-      chipBtn(I.ask, "Ask", "Ask the agent about the highlight", () => {
-        pill.classList.remove("on");
-        openComposer({ clips: [selectionClip(text)], anchorRect: last });
-      }),
-      chipBtn(I.send, "Send", "Send the highlight as a storynote or to BRN", () => {
-        pill.classList.remove("on");
-        openSend({ clips: [selectionClip(text)], anchorRect: last });
-      }),
-    );
-    pill.classList.add("on");
-    const w = pill.offsetWidth;
-    pill.style.left = `${Math.max(8, Math.min(innerWidth - w - 8, first.left))}px`;
-    pill.style.top = `${last.bottom + 50 > innerHeight ? Math.max(8, first.top - 46) : last.bottom + 10}px`;
-  }
-  let pillTimer = 0;
-  document.addEventListener("mouseup", (e) => {
-    if (ours(e)) return;
-    clearTimeout(pillTimer);
-    pillTimer = setTimeout(showPill, 30);
-  });
-  document.addEventListener("selectionchange", () => {
-    if (String(getSelection() || "").trim().length < 3) pill.classList.remove("on");
-  });
-  addEventListener("scroll", () => pill.classList.remove("on"), { passive: true, capture: true });
 
-  // ---------- cards ----------
-  let openCard = null;
-  function closeCard() {
-    hide(openCard);
-    openCard = null;
-  }
-  function placeCard(card, { anchor, anchorRect }) {
-    layer.append(card);
-    const r = anchorRect || anchor?.getBoundingClientRect?.() || null;
-    const w = card.offsetWidth, h = card.offsetHeight;
-    let left, top;
-    if (r) {
-      left = r.right + 12 + w < innerWidth ? r.right + 12 : r.left - w - 12 > 0 ? r.left - w - 12 : innerWidth - w - 16;
-      top = Math.min(Math.max(12, r.top), innerHeight - h - 12);
-    } else {
-      left = innerWidth - w - 20;
-      top = 20;
-    }
-    card.style.left = `${Math.max(12, left)}px`;
-    card.style.top = `${Math.max(12, top)}px`;
-  }
-  function cardShell(title, onClose) {
-    const card = el("div", { class: "card glass" });
-    const hd = el("div", { class: "hd" }, el("span", { class: "dot" }), el("b", { text: title }), el("button", { class: "x", title: "Close", text: "×", onclick: () => (onClose ? onClose() : closeCard()) }));
-    const bd = el("div", { class: "bd" });
-    card.append(hd, bd);
-    card.addEventListener("keydown", (e) => {
-      e.stopPropagation();
-      if (e.key === "Escape") closeCard();
-    });
-    // Keep the site's keyboard shortcuts out while typing here.
-    ["keyup", "keypress"].forEach((t) => card.addEventListener(t, (e) => e.stopPropagation()));
-    return { card, bd };
-  }
-  function previewStrip(clips, element) {
-    const strip = el("div", { class: "strip" });
-    for (const c of clips.slice(0, 8)) {
-      if (c.dataUrl || (c.kind === "image" && c.src)) strip.append(el("img", { src: c.dataUrl || c.src, alt: "" }));
-      else if (c.kind === "video" && c.poster) strip.append(el("img", { src: c.poster, alt: "" }));
-      else if (c.kind === "text") strip.append(el("div", { class: "txt", text: `“${c.text.slice(0, 220)}”` }));
-      else strip.append(el("div", { class: "txt", text: c.title || c.url || c.kind }));
-    }
-    if (clips.length > 8) strip.append(el("div", { class: "txt", text: `+${clips.length - 8} more` }));
-    if (element) strip.append(el("div", { class: "txt code", text: element.label }));
-    return strip;
-  }
-
-  // ----- Ask (agent prompt) -----
-  const QUICK = {
-    media: ["Describe this shot like a DP would", "Write a shot list from this", "Write a prompt to recreate this image", "Find where this is from", "Save it to my latest storyboard with notes"],
-    text: ["Turn this into a storynote with key points", "Fact-check this", "Rewrite this punchier"],
-    code: ["Explain what this is", "Restyle this to look premium", "Make this element better", "Rebuild this as a React component"],
-    page: ["Summarize this page", "Pull every image from this page into my bin", "Map this site's design system"],
-  };
-  async function openComposer({ clips = [], itemIds = [], element = null, anchor = null, anchorRect = null }) {
-    closeCard();
-    const kind = element ? "code" : clips.some((c) => c.kind === "text") ? "text" : clips.length ? "media" : "page";
-    const { card, bd } = cardShell("Ask Eye's agent");
-    const box = el("textarea", { placeholder: element ? "What should the agent do with this piece of the page?" : clips.length ? "What should the agent do with this?" : "What should the agent do on this page?" });
-    const quick = el("div", { class: "quick" }, QUICK[kind].map((q) => el("button", { text: q, onclick: () => ((box.value = q), box.focus()) })));
-    const seePage = el("input", { type: "checkbox", checked: true });
-    const status = el("span", { class: "status" }, el("i"), el("span", { text: "Checking helper…" }));
-    const go = el("button", { class: "btn go", text: "Run" });
-    const run = async () => {
-      const prompt = box.value.trim();
-      if (!prompt) return box.focus();
-      go.disabled = true;
-      go.textContent = "Starting…";
-      try {
-        await ask({ type: "agent:run", prompt, clips, itemIds, element, includePage: seePage.checked });
-        closeCard();
-      } catch (e) {
-        go.disabled = false;
-        go.textContent = "Run";
-        status.className = "status off";
-        status.lastChild.textContent = e.message;
-      }
-    };
-    go.addEventListener("click", run);
-    box.addEventListener("keydown", (e) => {
-      if (e.key === "Enter" && (e.metaKey || e.ctrlKey)) run();
-    });
-    bd.append(
-      clips.length || element ? previewStrip(clips, element) : el("div", { class: "sm", text: `${document.title || location.hostname}` }),
-      box,
-      quick,
-      el("div", { class: "row" }, el("label", { class: "tog" }, seePage, document.createTextNode("Let it see this page"))),
-      el("div", { class: "row" }, status, el("span", { class: "grow" }), go),
-    );
-    openCard = card;
-    placeCard(card, { anchor, anchorRect });
-    box.focus();
-    try {
-      const h = await ask({ type: "helper:status" });
-      status.className = `status ${h.running ? "on" : "off"}`;
-      status.lastChild.textContent = h.running ? "Claude on this Mac is ready" : "Helper not running — double-click eye-helper/start.command";
-    } catch {
-      status.className = "status off";
-      status.lastChild.textContent = "Can't reach Eye";
-    }
-  }
-
-  // ----- Send -----
-  async function openSend({ clips = [], anchor = null, anchorRect = null }) {
-    closeCard();
-    const { card, bd } = cardShell("Send");
-    const dest = el("select", { "aria-label": "Where it goes" });
-    const newName = el("input", { placeholder: "Name", style: "display:none;margin-top:8px" });
-    const note = el("textarea", { placeholder: "Add a note (optional)", style: "min-height:56px;margin-top:8px" });
-    const asNote = el("input", { type: "checkbox" });
-    const noteTog = el("label", { class: "tog" }, asNote, document.createTextNode("As a storynote"));
-    const idName = el("input", { placeholder: "Your name" });
-    const idEmail = el("input", { placeholder: "Your email", type: "email" });
-    const idRow = el("div", { class: "row", style: "display:none" }, idName, idEmail);
-    const msg = el("div", { class: "sm", style: "margin-top:8px;min-height:16px" });
-    const go = el("button", { class: "btn go", text: "Send" });
-    const accounts = el("div", { class: "sm", style: "margin-top:8px" });
-    bd.append(previewStrip(clips), dest, newName, note, idRow, el("div", { class: "row" }, noteTog, el("span", { class: "grow" }), go), msg, accounts);
-    openCard = card;
-    placeCard(card, { anchor, anchorRect });
-
-    let state;
-    const refresh = () => {
-      const v = dest.value || "";
-      newName.style.display = v.endsWith(":new") ? "block" : "none";
-      noteTog.style.display = v.startsWith("sbm:") && !clips.every((c) => c.kind === "text") ? "flex" : "none";
-      idRow.style.display = v === "brn:inbox" && state?.brnNeedsIdentity ? "flex" : "none";
-    };
-    async function load() {
-      state = await ask({ type: "destinations" });
-      dest.replaceChildren();
-      const groups = new Map();
-      for (const d of state.destinations) {
-        if (!groups.has(d.group)) groups.set(d.group, el("optgroup", { label: d.group }));
-        groups.get(d.group).append(el("option", { value: d.id, text: d.label }));
-      }
-      groups.forEach((g) => dest.append(g));
-      dest.value = state.defaultId;
-      if (state.identity) {
-        idName.value = state.identity.name || "";
-        idEmail.value = state.identity.email || "";
-      }
-      accounts.replaceChildren();
-      if (!state.accounts.sbm.signedIn) accounts.append(el("a", { class: "link", text: "Sign in to Storyboardmore", onclick: () => signIn("sbm") }), document.createTextNode(" for your boards.  "));
-      if (!state.accounts.brn.signedIn) accounts.append(el("a", { class: "link", text: "BRN admin sign in", onclick: () => signIn("brn") }), document.createTextNode(" for Files."));
-      refresh();
-    }
-    async function signIn(app) {
-      msg.textContent = "Opening sign-in…";
-      try {
-        await ask({ type: "signIn", app });
-        msg.textContent = "";
-        await load();
-      } catch (e) {
-        msg.className = "sm bad";
-        msg.textContent = e.message;
-      }
-    }
-    dest.addEventListener("change", refresh);
-    go.addEventListener("click", async () => {
-      go.disabled = true;
-      msg.className = "sm";
-      msg.textContent = "Sending…";
-      try {
-        const identity = idRow.style.display !== "none" ? { name: idName.value.trim(), email: idEmail.value.trim() } : undefined;
-        let res;
-        if (clips.length === 1) res = await ask({ type: "send", clip: clips[0], destination: dest.value, note: note.value, asNote: asNote.checked, identity, newName: newName.value });
-        else {
-          // Many at once: they go through the bin so each keeps its file.
-          const ids = [];
-          for (const c of clips) ids.push((await ask({ type: "bin:add", clip: c })).id);
-          res = await ask({ type: "send", itemIds: ids, destination: dest.value, note: note.value, asNote: asNote.checked, identity, newName: newName.value });
-        }
-        msg.className = "sm ok";
-        msg.replaceChildren(document.createTextNode(`✓ ${res.message}  `));
-        if (res.openUrl) msg.append(el("a", { class: "link", text: "Open", onclick: () => ask({ type: "openTab", url: res.openUrl }) }));
-        go.textContent = "Sent";
-        setTimeout(() => openCard === card && closeCard(), 4500);
-      } catch (e) {
-        go.disabled = false;
-        msg.className = "sm bad";
-        msg.textContent = e.message;
-      }
-    });
-    try {
-      await load();
-    } catch (e) {
-      msg.className = "sm bad";
-      msg.textContent = e.message;
-    }
-  }
-
-  // ---------- modes: shared click capture ----------
-  const swallow = (e) => {
-    if (ours(e)) return false;
-    e.preventDefault();
-    e.stopImmediatePropagation();
-    return true;
-  };
-  function captureClicks(onClick) {
-    const types = ["pointerdown", "mousedown", "mouseup", "pointerup", "click", "dblclick", "auxclick", "contextmenu"];
-    const h = (e) => {
-      if (ours(e)) return;
-      if (e.type === "contextmenu") return; // keep right-click menus
-      swallow(e);
-      if (e.type === "click") onClick(e);
-    };
-    types.forEach((t) => addEventListener(t, h, true));
-    return () => types.forEach((t) => removeEventListener(t, h, true));
-  }
-  function trackBoxes(getList) {
-    let raf = 0;
-    const tick = () => {
-      for (const { node, box } of getList()) {
-        const r = node.getBoundingClientRect();
-        Object.assign(box.style, { left: `${r.left - 3}px`, top: `${r.top - 3}px`, width: `${r.width + 6}px`, height: `${r.height + 6}px`, display: r.width ? "block" : "none" });
-      }
-      raf = requestAnimationFrame(tick);
-    };
-    tick();
-    return () => cancelAnimationFrame(raf);
-  }
-  function exitMode() {
-    modeCleanup?.();
-    modeCleanup = null;
-    mode = null;
-  }
-  let modeCleanup = null;
-
-  // ---------- select mode ----------
-  function startSelect() {
-    if (mode === "select") return exitMode();
-    exitMode();
-    mode = "select";
-    hideChips();
-    const picked = []; // { node, box }
-    const count = el("span", { text: "Click any picture or video" });
-    const binBtn = el("button", { class: "btn", text: "Add to bin", disabled: true });
-    const sendBtn = el("button", { class: "btn", text: "Send…", disabled: true });
-    const askBtn = el("button", { class: "btn go", text: "Ask…", disabled: true });
-    const done = el("button", { class: "btn", text: "Done" });
-    const bar = el("div", { class: "bar bottom glass" }, el("span", { class: "badge", text: "SELECT" }), count, binBtn, sendBtn, askBtn, done);
-    layer.append(bar);
-    const update = () => {
-      picked.forEach((p, i) => (p.box.querySelector(".n").textContent = String(i + 1)));
-      count.textContent = picked.length ? `${picked.length} selected` : "Click any picture or video";
-      [binBtn, sendBtn, askBtn].forEach((b) => (b.disabled = !picked.length));
-    };
-    const stopBoxes = trackBoxes(() => picked);
-    const release = captureClicks((e) => {
-      const m = mediaAt(e.clientX, e.clientY);
-      if (!m) return;
-      const at = picked.findIndex((p) => p.node === m);
-      if (at >= 0) {
-        hide(picked[at].box);
-        picked.splice(at, 1);
-      } else {
-        const box = el("div", { class: "box sel" }, el("span", { class: "n" }));
-        layer.append(box);
-        picked.push({ node: m, box });
-      }
-      update();
-    });
-    const clips = async () => Promise.all(picked.map((p) => clipFor(p.node)));
-    binBtn.addEventListener("click", async () => {
-      const list = await clips();
-      for (const c of list) await ask({ type: "bin:add", clip: c }).catch(() => {});
-      toast(`${list.length} added to your bin`, { label: "Open bin", run: () => ask({ type: "openPanel", tab: "bin" }) });
-      exitMode();
-    });
-    sendBtn.addEventListener("click", async () => {
-      const list = await clips();
-      exitMode();
-      openSend({ clips: list });
-    });
-    askBtn.addEventListener("click", async () => {
-      const list = await clips();
-      exitMode();
-      openComposer({ clips: list });
-    });
-    done.addEventListener("click", exitMode);
-    const onKey = (e) => e.key === "Escape" && exitMode();
-    addEventListener("keydown", onKey, true);
-    modeCleanup = () => {
-      release();
-      stopBoxes();
-      picked.forEach((p) => hide(p.box));
-      hide(bar);
-      removeEventListener("keydown", onKey, true);
-    };
-  }
-
-  // ---------- code picker ----------
+  // ---------- pieces of the page (the agent's tools and the code inspector) ----------
   function cssPath(node) {
     if (!(node instanceof Element)) return null;
     if (node.id && /^[A-Za-z][\w-]*$/.test(node.id) && document.querySelectorAll(`#${CSS.escape(node.id)}`).length === 1) return `#${CSS.escape(node.id)}`;
@@ -838,359 +332,28 @@
     const cls = typeof n.className === "string" ? n.className.trim().split(/\s+/).filter(Boolean).slice(0, 2).map((c) => "." + c).join("") : "";
     return `${n.tagName.toLowerCase()}${n.id ? "#" + n.id : ""}${cls}`;
   };
-
-  const undo = []; // { label, revert }
-  function pushUndo(label, revert) {
-    undo.push({ label, revert });
-    if (undo.length > 200) undo.shift();
-  }
-
-  function startPick() {
-    if (mode === "pick") return exitMode();
-    const wasEye = mode === "eye";
-    exitMode();
-    mode = "pick";
-    hideChips();
-    const box = el("div", { class: "box" });
-    const tag = el("div", { class: "tag" });
-    layer.append(box, tag);
-    let current = null;
-    const show = (n) => {
-      const r = n.getBoundingClientRect();
-      Object.assign(box.style, { left: `${r.left - 2}px`, top: `${r.top - 2}px`, width: `${r.width + 4}px`, height: `${r.height + 4}px`, display: "block" });
-      tag.textContent = `${labelOf(n)}  ${Math.round(r.width)}×${Math.round(r.height)}`;
-      tag.style.left = `${Math.max(4, r.left)}px`;
-      tag.style.top = `${r.top > 24 ? r.top - 22 : r.bottom + 4}px`;
-    };
-    const onMove = (e) => {
-      if (ours(e)) return;
-      const n = document.elementFromPoint(e.clientX, e.clientY);
-      if (n && n !== host && n !== current) {
-        current = n;
-        show(n);
-      }
-    };
-    addEventListener("mousemove", onMove, true);
-    const release = captureClicks((e) => {
-      const n = document.elementFromPoint(e.clientX, e.clientY);
-      if (!n || n === host) return;
-      exitMode();
-      openInspector(n);
-    });
-    const hint = el("div", { class: "bar top glass" }, el("span", { class: "badge", text: "PICK" }), el("span", { text: "Click any part of the page · Esc to stop" }), el("button", { class: "btn", text: "Stop", onclick: () => exitMode() }));
-    layer.append(hint);
-    const onKey = (e) => {
-      if (e.key === "Escape") {
-        e.stopPropagation();
-        exitMode();
-        if (wasEye) startEye();
-      }
-    };
-    addEventListener("keydown", onKey, true);
-    modeCleanup = () => {
-      release();
-      removeEventListener("mousemove", onMove, true);
-      removeEventListener("keydown", onKey, true);
-      hide(box);
-      hide(tag);
-      hide(hint);
-    };
-  }
-
-  let inspected = null;
-  function openInspector(node) {
-    closeCard();
-    inspected = node;
-    const { card, bd } = cardShell("Piece of the page", () => {
-      closeCard();
-      hide(ibox);
-      inspected = null;
-    });
-    card.style.width = "420px";
-    const ibox = el("div", { class: "box" });
-    layer.append(ibox);
-    // Outline follows the element while this card is open; gone as soon as it closes (✕, Esc or another card).
-    const follow = () => {
-      if (openCard !== card || !inspected?.isConnected) return hide(ibox);
-      const r = inspected.getBoundingClientRect();
-      Object.assign(ibox.style, { left: `${r.left - 3}px`, top: `${r.top - 3}px`, width: `${r.width + 6}px`, height: `${r.height + 6}px`, display: "block" });
-      requestAnimationFrame(follow);
-    };
-    const crumbs = el("div", { class: "crumbs" });
-    const code = el("textarea", { class: "mono", spellcheck: "false", style: "min-height:180px;max-height:46vh" });
-    const msg = el("div", { class: "sm", style: "margin-top:6px;min-height:15px" });
-    const promptBox = el("textarea", { placeholder: "Ask the agent to change or use this piece…", style: "min-height:56px;margin-top:10px" });
-    const fill = () => {
-      crumbs.replaceChildren();
-      const chain = [];
-      for (let n = inspected; n && n.nodeType === 1 && chain.length < 7; n = n.parentElement) chain.unshift(n);
-      for (const n of chain) crumbs.append(el("button", { class: n === inspected ? "cur" : "", text: labelOf(n), onclick: () => ((inspected = n), fill()) }));
-      const html = inspected.outerHTML;
-      code.value = html.length > 60000 ? html.slice(0, 60000) + "\n<!-- … cut at 60k characters -->" : html;
-      msg.textContent = cssPath(inspected) || "";
-    };
-    const apply = () => {
-      const target = inspected;
-      const before = target.outerHTML;
-      const parent = target.parentNode;
-      const next = target.nextSibling;
-      try {
-        const tpl = document.createElement("template");
-        tpl.innerHTML = code.value;
-        const nodes = [...tpl.content.childNodes];
-        target.replaceWith(...nodes);
-        const first = nodes.find((n) => n.nodeType === 1);
-        pushUndo("Edit HTML", () => {
-          nodes.forEach((n) => n.remove());
-          const t2 = document.createElement("template");
-          t2.innerHTML = before;
-          parent.insertBefore(t2.content, next);
-        });
-        if (first) {
-          inspected = first;
-          fill();
-        }
-        msg.className = "sm ok";
-        msg.textContent = "Applied — it lasts until the page reloads.";
-      } catch (e) {
-        msg.className = "sm bad";
-        msg.textContent = e.message;
-      }
-    };
-    const element = () => ({ selector: cssPath(inspected), label: labelOf(inspected), html: inspected.outerHTML.slice(0, 40000), styles: keyStyles(inspected) });
-    const go = el("button", {
-      class: "btn go",
-      text: "Ask agent",
-      onclick: async () => {
-        const prompt = promptBox.value.trim();
-        if (!prompt) return promptBox.focus();
-        go.disabled = true;
-        try {
-          await ask({ type: "agent:run", prompt, element: element(), includePage: true });
-          msg.className = "sm ok";
-          msg.textContent = "The agent is on it — watch the card at the bottom right.";
-        } catch (e) {
-          msg.className = "sm bad";
-          msg.textContent = e.message;
-        }
-        go.disabled = false;
-      },
-    });
-    bd.append(
-      crumbs,
-      code,
-      msg,
-      el(
-        "div",
-        { class: "row" },
-        el("button", { class: "btn", text: "Apply", onclick: apply }),
-        el("button", { class: "btn", text: "Copy", onclick: () => navigator.clipboard.writeText(code.value).then(() => ((msg.className = "sm ok"), (msg.textContent = "Copied."))) }),
-        el("button", { class: "btn", text: "＋ Bin", onclick: () => addToBin({ kind: "code", text: inspected.outerHTML.slice(0, 200000), selector: cssPath(inspected), title: `${labelOf(inspected)} · ${document.title}`, ...pageMeta() }) }),
-        el("button", { class: "btn", text: "Pick another", onclick: () => (closeCard(), hide(ibox), startPick()) }),
-      ),
-      promptBox,
-      el("div", { class: "row" }, el("span", { class: "sm grow", text: "⌘↵ to run" }), go),
-    );
-    promptBox.addEventListener("keydown", (e) => e.key === "Enter" && (e.metaKey || e.ctrlKey) && go.click());
-    fill();
-    openCard = card;
-    placeCard(card, { anchor: null });
-    follow();
-  }
   function keyStyles(n) {
     const cs = getComputedStyle(n);
     const keys = ["display", "position", "width", "height", "margin", "padding", "color", "background-color", "background-image", "font-family", "font-size", "font-weight", "line-height", "border", "border-radius", "box-shadow", "gap", "flex-direction", "justify-content", "align-items", "grid-template-columns", "opacity", "transform"];
     return Object.fromEntries(keys.map((k) => [k, cs.getPropertyValue(k)]).filter(([, v]) => v && v !== "none" && v !== "normal" && v !== "auto" && v !== "0px"));
   }
 
-  // ---------- Eye mode ----------
-  function startEye() {
-    if (mode === "eye") return stopEye(true);
-    exitMode();
-    closeCard();
-    mode = "eye";
-    hideChips();
-    const prevDesign = document.designMode;
-    document.designMode = "on";
-    const sbox = el("div", { class: "box" });
-    sbox.style.display = "none";
-    layer.append(sbox);
-    let selected = null;
-    const mini = el("div", { class: "mini glass", style: "display:none" });
-    layer.append(mini);
-    const placeMini = () => {
-      if (!selected?.isConnected) {
-        mini.style.display = "none";
-        sbox.style.display = "none";
-        return;
-      }
-      const r = selected.getBoundingClientRect();
-      Object.assign(sbox.style, { left: `${r.left - 2}px`, top: `${r.top - 2}px`, width: `${r.width + 4}px`, height: `${r.height + 4}px`, display: "block" });
-      mini.style.display = "flex";
-      const top = r.top > 40 ? r.top - 36 : r.bottom + 6;
-      mini.style.top = `${Math.min(innerHeight - 40, top)}px`;
-      mini.style.left = `${Math.max(8, Math.min(innerWidth - mini.offsetWidth - 8, r.left))}px`;
-    };
-    let raf = 0;
-    const loop = () => {
-      placeMini();
-      raf = requestAnimationFrame(loop);
-    };
-    loop();
-    const select = (n) => {
-      selected = n && n !== document.body && n !== document.documentElement ? n : null;
-      mini.replaceChildren(
-        el("button", { text: "↑ Parent", onclick: () => selected?.parentElement && select(selected.parentElement) }),
-        el("button", {
-          text: "Duplicate",
-          onclick: () => {
-            if (!selected) return;
-            const copy = selected.cloneNode(true);
-            selected.after(copy);
-            pushUndo("Duplicate", () => copy.remove());
-            select(copy);
-          },
-        }),
-        el("button", {
-          text: "Remove",
-          onclick: () => {
-            if (!selected) return;
-            const n2 = selected, parent = n2.parentNode, next = n2.nextSibling;
-            n2.remove();
-            pushUndo("Remove", () => parent.insertBefore(n2, next));
-            select(null);
-          },
-        }),
-        el("button", { text: "Code", onclick: () => selected && (stopEye(false), openInspector(selected)) }),
-      );
-    };
-    // Plain click: put the caret there (designMode) and select the element. Alt-drag: move it.
-    let drag = null;
-    const onDown = (e) => {
-      if (ours(e)) return;
-      const n = document.elementFromPoint(e.clientX, e.clientY);
-      if (!n || n === host) return;
-      if (e.altKey) {
-        e.preventDefault();
-        e.stopPropagation();
-        const prev = n.style.translate;
-        const [px = 0, py = 0] = (prev || "0 0").split(" ").map((v) => parseFloat(v) || 0);
-        drag = { n, x: e.clientX, y: e.clientY, px, py, prev };
-        select(n);
-        return;
-      }
-      select(n);
-    };
-    const onMoveDrag = (e) => {
-      if (!drag) return;
-      e.preventDefault();
-      drag.n.style.translate = `${drag.px + e.clientX - drag.x}px ${drag.py + e.clientY - drag.y}px`;
-    };
-    const onUp = () => {
-      if (!drag) return;
-      const { n, prev } = drag;
-      pushUndo("Move", () => (n.style.translate = prev));
-      drag = null;
-    };
-    const onClickLink = (e) => {
-      if (ours(e)) return;
-      if (e.target.closest?.("a[href]")) e.preventDefault();
-    };
-    const onKey = (e) => {
-      if (e.key === "Escape") {
-        select(null);
-        mini.style.display = "none";
-      }
-      if ((e.key === "Backspace" || e.key === "Delete") && e.shiftKey && selected) {
-        e.preventDefault();
-        mini.querySelector("button:nth-child(3)")?.click();
-      }
-    };
-    addEventListener("mousedown", onDown, true);
-    addEventListener("mousemove", onMoveDrag, true);
-    addEventListener("mouseup", onUp, true);
-    addEventListener("click", onClickLink, true);
-    addEventListener("keydown", onKey, true);
-    const bar = el(
-      "div",
-      { class: "bar bottom glass" },
-      el("span", { class: "badge", text: "EYE MODE" }),
-      el("span", { class: "sm", text: "Type anywhere · ⌥-drag to move · click, then Remove" }),
-      el("button", { class: "btn", text: "Undo", onclick: () => undoLast() }),
-      el("button", { class: "btn", text: "Pick code", onclick: () => (stopEye(false), startPick()) }),
-      el("button", { class: "btn", text: "Restore page", onclick: () => location.reload() }),
-      el("button", { class: "btn go", text: "Done", onclick: () => stopEye(true) }),
-    );
-    layer.append(bar);
-    modeCleanup = () => {
-      document.designMode = prevDesign === "on" ? "on" : "off";
-      cancelAnimationFrame(raf);
-      removeEventListener("mousedown", onDown, true);
-      removeEventListener("mousemove", onMoveDrag, true);
-      removeEventListener("mouseup", onUp, true);
-      removeEventListener("click", onClickLink, true);
-      removeEventListener("keydown", onKey, true);
-      hide(bar);
-      hide(sbox);
-      hide(mini);
-    };
-    toast("Eye mode on — the whole page is yours to edit.");
-  }
-  function stopEye(say) {
-    if (mode !== "eye") return;
-    exitMode();
-    if (say) toast("Edits stay until you reload the page.", { label: "Restore now", run: () => location.reload() });
+  // One undo list for the page: what Eye mode and the inspector change, and what the agent edits.
+  // Typing (in Eye mode) is undone by the browser itself.
+  const undo = []; // { label, revert }
+  function pushUndo(label, revert) {
+    undo.push({ label, revert });
+    if (undo.length > 200) undo.shift();
   }
   function undoLast() {
     const u = undo.pop();
-    if (!u) {
-      // Typing is undone by the browser itself.
-      document.execCommand?.("undo");
-      return;
-    }
+    if (!u) return void note(document.execCommand?.("undo") ? "undid · typing" : "nothing to undo");
     try {
       u.revert();
-      toast(`Undid: ${u.label}`);
-    } catch (e) {
-      toast(e.message);
+      note(`undid · ${u.label.toLowerCase()}`);
+    } catch {
+      note(`couldn't undo · ${u.label.toLowerCase()} · the page has changed since`);
     }
-  }
-
-  // ---------- agent run cards ----------
-  const runsBox = el("div", { class: "runs" });
-  layer.append(runsBox);
-  const runCards = new Map();
-  function renderRun(run) {
-    let card = runCards.get(run.id);
-    if (!card) {
-      card = el("div", { class: "run glass" });
-      runCards.set(run.id, card);
-      runsBox.prepend(card);
-    }
-    const texts = run.events.filter((e) => e.kind === "text").map((e) => e.text);
-    const lastTool = [...run.events].reverse().find((e) => e.kind === "tool" || e.kind === "status");
-    const body = run.status === "done" ? run.result || texts.join("\n\n") : run.status === "error" || run.status === "stopped" ? run.error : texts.join("\n\n").trim().slice(-900);
-    const live = run.status === "running" || run.status === "starting";
-    // (filtered: replaceChildren would print an empty slot as the word "null")
-    card.replaceChildren(...[
-      el("div", { class: "row", style: "margin:0" }, el("span", { class: `pillst ${run.status}`, text: run.status === "starting" ? "starting" : run.status }), el("span", { class: "p grow", text: run.prompt }), el("button", { class: "x", text: "×", title: "Hide", onclick: () => (hide(card), runCards.delete(run.id)) })),
-      body ? el("div", { class: "out", text: body }) : null,
-      live && lastTool ? el("div", { class: "act", text: lastTool.kind === "tool" ? `→ ${lastTool.name} ${JSON.stringify(lastTool.input || {}).slice(0, 120)}` : lastTool.text }) : null,
-      el(
-        "div",
-        { class: "row", style: "margin-top:8px" },
-        live ? el("button", { class: "btn", text: "Stop", onclick: () => ask({ type: "agent:stop", runId: run.id }) }) : null,
-        el("button", { class: "btn", text: "Open in panel", onclick: () => ask({ type: "openPanel", tab: "agents" }) }),
-        el("span", { class: "grow" }),
-        run.costUsd != null ? el("span", { class: "sm", text: `$${run.costUsd.toFixed(3)}` }) : null,
-      ),
-    ].filter(Boolean));
-    if (!live) setTimeout(() => {
-      if (runCards.get(run.id) === card && !card.matches(":hover")) {
-        hide(card);
-        runCards.delete(run.id);
-      }
-    }, 60000);
   }
 
   // ---------- the agent's page tools ----------
@@ -1218,7 +381,7 @@
       case "selection":
         return { text: String(getSelection() || "") || "(nothing is highlighted)" };
       case "element": {
-        const n = pick() || inspected;
+        const n = pick() || edit?.inspected();
         if (!n) throw new Error("No element picked — pass a selector.");
         const r = n.getBoundingClientRect();
         return { text: JSON.stringify({ selector: cssPath(n), box: { x: Math.round(r.left), y: Math.round(r.top), w: Math.round(r.width), h: Math.round(r.height) }, styles: keyStyles(n), html: trimHtml(n, max) }, null, 1) };
@@ -1348,41 +511,722 @@
     if (info.linkUrl) return { kind: "link", url: info.linkUrl, title: info.linkUrl, ...pageMeta() };
     return pageClip();
   }
+  /** What the right-click menu picked, as a chip for the bar (the page itself needs none: the agent sees it anyway). */
+  function menuChip(clip) {
+    if (!clip || clip.kind === "page") return null;
+    const kind = { text: "text", image: "image", video: "video", frame: "video" }[clip.kind] || clip.kind;
+    const title = clip.kind === "text" ? String(clip.text || "").slice(0, 80) : clip.title || clip.alt || clip.url || "";
+    return { kind, title, thumb: clip.dataUrl || clip.src || clip.poster || null, clip };
+  }
+
+  // ---------- the bar ----------
+  // A 36×4 handle at the bottom centre that grows into Eye's bar. The bar itself (input,
+  // chips, chat) is bar.html in an iframe, so the site can neither read it nor hear its
+  // keys; this script only places and sizes that iframe, opens it (backtick, the bottom
+  // edge, a click on the handle), draws the hover outline and turns ⌥-clicks and the
+  // selection into chips. Its shadow root is closed. If the iframe can't load here, nothing is
+  // typed into the page instead: a note says so and points to the side panel, and the iframe
+  // is tried again when you go to open the bar (it takes over once it answers).
+  const BAR_WAIT = 1500; // no word from the iframe in this long: it can't load here
+  const BAR_RETRY = 3000; // tried again (when you go to open the bar) at most this often
+  const NO_BAR = "Eye's bar can't load on this page · use the side panel (⌥⇧Y)";
+  const NOTE_MS = 8000; // the note shows this long each time
+  const EDGE = 24; // the pointer this close to the bottom edge opens the bar…
+  const EDGE_HALF = 232; // …within this of the centre (half the bar, and some)
+  const EDGE_DWELL = 90; // after resting there this long (a pass on the way to the Dock doesn't)
+  const EXT = new URL(chrome.runtime.getURL("")).origin;
+  const TYPING = "input, textarea, select, [contenteditable]:not([contenteditable='false']), [role='textbox'], [role='searchbox'], [role='combobox']";
+  // (dead: Eye was reloaded or updated under this page, and this script has taken itself off it)
+  let dead = false;
+  const barHost = document.createElement("eye-ui");
+  barHost.setAttribute("contenteditable", "false");
+  barHost.style.cssText = "all:initial;display:block;position:fixed;left:0;right:0;bottom:0;height:0;z-index:2147483647;pointer-events:none;";
+  const barRoot = barHost.attachShadow({ mode: "closed" });
+  const ours = (e) => e.composedPath().includes(barHost);
+  const barStyle = document.createElement("style");
+  barStyle.textContent = `
+    :host{all:initial}
+    .eye{position:fixed;left:0;right:0;bottom:0;height:0;--d:var(--eye-dur,180ms);--e:var(--eye-ease,cubic-bezier(.2,.7,.2,1))}
+    .handle{position:fixed;left:50%;bottom:11px;width:76px;height:22px;margin:0 0 0 -38px;padding:0;border:0;background:none;cursor:pointer;display:flex;align-items:center;justify-content:center;pointer-events:none;opacity:0;transform:translateY(3px);transition:opacity var(--d) var(--e),transform var(--d) var(--e)}
+    .handle span{display:block;width:36px;height:4px;border-radius:2px;background:var(--eye-muted);opacity:.7}
+    .handle:hover span{background:var(--eye-fg);opacity:1}
+    .eye[data-ready]:not([data-open]) .handle{opacity:1;transform:none;pointer-events:auto}
+    .eye[data-ready][data-edit]:not([data-open]) .handle{opacity:0;pointer-events:none}
+    .frame{position:fixed;left:0;right:0;bottom:16px;margin:0 auto;width:min(360px,calc(100vw - 32px));height:0;border:0;padding:0;background:transparent;color-scheme:normal;visibility:hidden;pointer-events:none;display:block;overflow:hidden}
+    .nobar{position:fixed;left:50%;bottom:16px;transform:translateX(-50%);display:none;max-width:calc(100vw - 32px);padding:6px 14px 7px;border-radius:999px;background:var(--eye-bg);border:1px solid var(--eye-hairline);color:var(--eye-muted);font:400 12px/1.3 var(--eye-font,"DM Sans",system-ui,sans-serif);letter-spacing:.01em;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;pointer-events:none;animation:nb var(--d) var(--e)}
+    .eye[data-nobar]:not([data-ready]) .nobar{display:block}
+    @keyframes nb{from{opacity:0}to{opacity:1}}
+    .outline{position:fixed;display:none;pointer-events:none;border:1px solid var(--eye-hairline);border-radius:3px}
+    @media (prefers-reduced-motion:reduce){.handle{transition:none}.nobar{animation:none}}
+  `;
+  const sheet = (file) => el("link", { rel: "stylesheet", href: chrome.runtime.getURL(file) });
+  // (theme.css's [data-theme] sets the tokens on .eye; the bar says which theme it's in)
+  const barUi = el("div", { class: "eye", "data-theme": matchMedia("(prefers-color-scheme: light)").matches ? "light" : "dark" });
+  const barHandle = el("button", { class: "handle", type: "button", tabindex: "-1", "aria-label": "Eye's bar", title: "Eye · press ` to type", onmousedown: (e) => e.isTrusted && e.preventDefault(), onclick: (e) => e.isTrusted && openBar({ focus: true }) }, el("span"));
+  const barOutline = el("div", { class: "outline" });
+  const barNote = el("div", { class: "nobar", role: "status", text: NO_BAR });
+  barUi.append(barHandle, barOutline, barNote);
+  barRoot.append(sheet("theme.css"), barStyle, barUi);
+  (document.documentElement || document.body).appendChild(barHost);
+
+  let barReady = false;
+  let barOpen = false;
+  let barPort = null;
+  let barFrame = null;
+  let barNonce = "";
+  let barLoads = 0;
+  let barTimer = 0;
+  let barFailed = false; // the iframe didn't answer in time (the note shows; it's tried again on the way)
+  let barTried = 0;
+  let noteTimer = 0;
+  let barPick = false; // the bar asks for hover outlines and click-to-attach (it's open and in use)
+  let pickOn = false;
+  let altHeld = false;
+  let hoverOpened = false;
+  let pendingOpen = null;
+  let recOn = false; // Eye is recording (or Chrome asks what to record): nothing of Eye's on the page
+  let ripples = null; // {host, layer} while recording with click ripples on
+  let heldNotes = []; // notes for the bar while Eye recorded (or before the bar was up): shown when it ends
+  let heldChips = []; // chips for the bar before it was up
+  const uid = () => crypto.randomUUID();
+  const tell = (m) => barPort?.postMessage(m);
+
+  // ----- the parts that load on demand (page/*.js), each imported once from Eye's per-session address -----
+  const mods = new Map();
+  const load = (name) => {
+    if (!mods.has(name)) mods.set(name, import(chrome.runtime.getURL(`page/${name}.js`)).catch((e) => (mods.delete(name), Promise.reject(e))));
+    return mods.get(name);
+  };
+  let shots = null; // page/shots.js: keeping Eye out of a capture, the area box, the full page's steps
+  let edit = null; // page/edit.js: Eye mode, the code picker and its inspector
+  async function getShots() {
+    const m = await load("shots");
+    if (!live()) throw new Error("Eye was updated — reload this page.");
+    return (shots ||= m.makeShots({ hosts: () => [barHost], root: barRoot, layer: barUi }));
+  }
+  async function getEdit() {
+    const m = await load("edit");
+    if (!live()) throw new Error("Eye was updated — reload this page.");
+    return (edit ||= m.makeEdit({ root: barRoot, layer: barUi, ours, cssPath, labelOf, keyStyles, pageMeta, pushUndo, undoLast, chip: attachChip, note, changed: onEditMode }));
+  }
+  // Eye mode or the code picker began or ended. Meanwhile the bar is that mode's (its own bar sits
+  // where Eye's does): the handle hides, the bottom edge doesn't open the bar, ⌥-click doesn't attach.
+  function onEditMode() {
+    const on = !!edit?.active();
+    const was = barUi.hasAttribute("data-edit");
+    barUi.toggleAttribute("data-edit", on);
+    if (on) {
+      clearTimeout(edgeTimer);
+      edgeTimer = 0;
+      if (barOpen) tell({ t: "close", why: "mode" });
+    } else if (was) tell({ t: "resume" }); // (a bar that's kept open opens again)
+    updatePick();
+  }
+  // Eye mode or the code picker, from the bar (folded by now): what goes wrong shows as a line over it.
+  const withEdit = (fn, what) =>
+    getEdit().then(
+      (x) => {
+        try {
+          fn(x);
+        } catch {
+          note(`${what} didn't start · reload this page`);
+        }
+      },
+      () => note(`${what} couldn't load · reload this page`),
+    );
+
+  // ----- what Eye says on a page: a line over the bar (its own chat), nothing else -----
+  // While Eye records nothing of it shows (the notes wait for the end, as agents' lines do in the bar).
+  // → "shown" · "held" (while Eye records, or before the bar is up) · "lost" (no bar can load here).
+  function note(text) {
+    const t = String(text ?? "").slice(0, 300);
+    if (!t) return "lost";
+    if (barFailed && !recOn) return "lost";
+    if (recOn || !barReady) {
+      heldNotes = [...heldNotes, t].slice(-5);
+      return "held";
+    }
+    tell({ t: "deliver", lines: [t], chips: [] });
+    return "shown";
+  }
+  function flushHeld() {
+    if (recOn || !barReady) return;
+    const lines = heldNotes;
+    const chips = heldChips;
+    heldNotes = [];
+    heldChips = [];
+    if (lines.length || chips.length) tell({ t: "deliver", lines, chips });
+  }
+  /** A chip for the bar ({kind, title, clip, thumb?}), and the bar opened to say what to do with it. */
+  function attachChip(c) {
+    if (!c?.clip || recOn) return;
+    const chip = { id: uid(), ...c };
+    openBar({ focus: true, selection: false });
+    if (barReady) tell({ t: "chip", chip });
+    else heldChips = [...heldChips, chip].slice(-8);
+  }
+
+  // Eye reloaded or updated under this page: this script is left behind with no extension.
+  // It then takes itself off the page (its host, every listener) instead of swallowing keys
+  // and clicks for a bar that can't answer.
+  const offs = [];
+  const on = (target, type, fn, opts) => {
+    target.addEventListener(type, fn, opts);
+    offs.push(() => target.removeEventListener(type, fn, opts));
+  };
+  const alive = () => !dead && isAlive();
+  function teardown() {
+    if (dead) return;
+    dead = true;
+    for (const off of offs.splice(0)) off();
+    clearTimeout(barTimer);
+    clearTimeout(edgeTimer);
+    try {
+      barPort?.close();
+    } catch {
+      /* gone */
+    }
+    removeEventListener("mousemove", onMove, MOVE);
+    try {
+      edit?.destroy(); // (Eye mode off, the page as you left it)
+    } catch {
+      /* going anyway */
+    }
+    try {
+      shots?.restore(); // (a full-page shot's hidden headers and scroll, put back)
+    } catch {
+      /* going anyway */
+    }
+    barHost.remove();
+    ripples?.host.remove();
+    if (window.__eyeLoaded === me) delete window.__eyeLoaded; // (a later Eye can load here)
+  }
+  // In a handler: false (and the page is cleaned up) once Eye is gone.
+  const live = () => alive() || (teardown(), false);
+
+  async function makeFrame() {
+    if (!live()) return;
+    barFrame?.remove();
+    barPort?.close();
+    barPort = null;
+    barLoads = 0;
+    barNonce = [...crypto.getRandomValues(new Uint8Array(18))].map((b) => b.toString(16).padStart(2, "0")).join("");
+    clearTimeout(barTimer);
+    barTried = Date.now();
+    barTimer = setTimeout(() => !barReady && noBar(), BAR_WAIT);
+    // The worker learns the nonce first: bar.html runs only for the nonce Eye gave this tab.
+    await ask({ type: "bar:nonce", n: barNonce }).catch(() => {});
+    const f = el("iframe", { class: "frame", title: "Eye", tabindex: "-1" });
+    f.addEventListener("load", () => onFrameLoad(f));
+    f.src = `${chrome.runtime.getURL("bar.html")}#n=${barNonce}`;
+    barFrame = f;
+    barUi.append(f);
+  }
+  function onFrameLoad(f) {
+    if (f !== barFrame) return;
+    // A second load means it was sent somewhere else (only the page could): start over.
+    if (++barLoads > 1) return void makeFrame();
+    const ch = new MessageChannel();
+    barPort = ch.port1;
+    barPort.onmessage = (e) => onBar(e.data);
+    f.contentWindow.postMessage({ t: "port", n: barNonce }, EXT, [ch.port2]);
+  }
+  // The iframe didn't answer: no bar here (nothing is ever typed into the page itself), just the note.
+  function noBar() {
+    if (barReady || !live()) return;
+    barFailed = true;
+    pendingOpen = null; // (an open asked for long ago isn't wanted when the bar turns up later)
+    showNoBar();
+  }
+  function showNoBar() {
+    barUi.setAttribute("data-nobar", "");
+    clearTimeout(noteTimer);
+    noteTimer = setTimeout(() => barUi.removeAttribute("data-nobar"), NOTE_MS);
+  }
+
+  function onBar(m) {
+    if (!m || typeof m !== "object") return;
+    if (m.t === "ready") {
+      // (late is fine: the bar takes over from the note)
+      clearTimeout(barTimer);
+      barFailed = false;
+      clearTimeout(noteTimer);
+      barUi.removeAttribute("data-nobar");
+      barReady = true;
+      barUi.setAttribute("data-ready", "");
+      if (recOn) tell({ t: "rec", on: true });
+      if (pendingOpen) {
+        const p = pendingOpen;
+        pendingOpen = null;
+        openBar(p);
+      }
+      flushHeld();
+      syncMoves();
+      return;
+    }
+    switch (m.t) {
+      case "size":
+        sizeFrame(m);
+        setBarOpen(!!m.open);
+        break;
+      case "collapse":
+        setBarOpen(false);
+        giveFocusBack();
+        break;
+      case "blur":
+        giveFocusBack();
+        break;
+      case "pick":
+        barPick = !!m.on;
+        updatePick();
+        break;
+      case "local":
+        // (the bar has folded already: what goes wrong is said as a line over it)
+        if (m.cmd === "edit") withEdit((x) => x.startEye(), "Eye mode");
+        else if (m.cmd === "code") withEdit((x) => x.startPick(), "the code picker");
+        // The box you drag goes back to the bar, which sends it with its line (/shot area) to be captured.
+        else if (m.cmd === "shot" && m.arg === "area")
+          getShots()
+            .catch(() => null)
+            .then(async (sh) => {
+              if (!sh) return note("the area picker couldn't load · reload this page");
+              const rect = await sh.area();
+              if (rect && live()) tell({ t: "area", rect });
+            })
+            .catch(() => note("the area shot didn't work · try again"));
+        break;
+      case "focus":
+        // (the bar has something to show you: an area shot it just took)
+        openBar({ focus: true });
+        break;
+      case "theme":
+        if (m.theme === "light" || m.theme === "dark") barUi.setAttribute("data-theme", m.theme);
+        break;
+    }
+  }
+  function sizeFrame(m) {
+    const hgt = Math.max(0, Math.min(Math.round(Number(m.h) || 0), innerHeight - 24));
+    barFrame.style.height = `${hgt}px`;
+    barFrame.style.visibility = hgt ? "visible" : "hidden";
+    // (only an open bar takes the pointer: a page can't find what's showing with elementFromPoint)
+    barFrame.style.pointerEvents = hgt && m.open ? "auto" : "none";
+  }
+  function setBarOpen(on) {
+    if (on === barOpen) return;
+    barOpen = on;
+    barUi.toggleAttribute("data-open", on);
+    if (!on) {
+      hoverOpened = false;
+      barPick = false;
+    }
+    updatePick();
+    syncMoves();
+  }
+  function giveFocusBack() {
+    if (barRoot.activeElement === barFrame) barFrame.blur();
+  }
+  // `selection`: text highlighted when the bar opens comes with it (not when something else is being attached).
+  function openBar({ focus = false, selection = true } = {}) {
+    if (!live() || document.fullscreenElement || recOn) return;
+    if (!barReady) {
+      pendingOpen = { focus: focus || !!pendingOpen?.focus, selection: selection && pendingOpen?.selection !== false };
+      // No bar here: the note again, and the iframe tried again (it opens if it answers now).
+      if (barFailed) {
+        showNoBar();
+        if (Date.now() - barTried > BAR_RETRY) makeFrame();
+      }
+      return;
+    }
+    const chip = selection ? selectionChip() : null;
+    if (barFrame) {
+      if ((parseFloat(barFrame.style.height) || 0) < 46) barFrame.style.height = "46px";
+      barFrame.style.visibility = "visible";
+      barFrame.style.pointerEvents = "auto";
+      if (focus) barFrame.focus();
+    }
+    tell({ t: "open", focus });
+    if (chip) tell({ t: "chip", chip });
+    setBarOpen(true);
+  }
+
+  // ----- chips: ⌥-click (or a click while the bar is open) on a picture or video; the selection -----
+  function selectionChip() {
+    const sel = getSelection();
+    const text = String(sel || "").trim();
+    if (!sel || sel.isCollapsed || text.length < 2 || editableNode(sel.anchorNode)) return null;
+    const clip = selectionClip(text);
+    return clip ? { id: uid(), kind: "text", title: text.slice(0, 80), clip } : null;
+  }
+  async function attachMedia(node, openIt) {
+    if (openIt && !barOpen) openBar({ focus: true });
+    let clip;
+    try {
+      clip = await clipFor(node);
+    } catch {
+      return;
+    }
+    const video = node instanceof HTMLVideoElement;
+    tell({ t: "chip", chip: { id: uid(), kind: video ? "video" : "image", title: clip.title || clip.alt || "", thumb: clip.dataUrl || clip.src || clip.poster || null, clip } });
+  }
+  // A click aimed at the page's own control (a video's pause button, a link, a field) stays the page's.
+  const CONTROLS = "button, a[href], input, select, textarea, [role='button'], [contenteditable]:not([contenteditable='false'])";
+  function controlInTheWay(e, media) {
+    for (const n of e.composedPath()) {
+      if (n === media) return false; // (a picture inside a link is still the picture)
+      if (n instanceof Element && n.matches(CONTROLS)) return true;
+    }
+    return false;
+  }
+  // Only real presses count: a page's own synthetic events never open the bar or attach anything.
+  // (In Eye mode ⌥ drags a piece of the page, and the code picker takes every click: neither attaches.)
+  const onPickPress = (e) => {
+    if (!e.isTrusted || !barReady || recOn || !(e.altKey || barPick) || e.button !== 0 || ours(e) || edit?.active()) return;
+    if (!live()) return;
+    const m = mediaAt(e.clientX, e.clientY);
+    if (!m || !bigEnough(m) || controlInTheWay(e, m)) return;
+    // Taken by Eye (⌥-click on a link would download it; a click would follow it).
+    e.preventDefault();
+    e.stopImmediatePropagation();
+    if (e.type === "click") attachMedia(m, e.altKey);
+  };
+  for (const t of ["pointerdown", "mousedown", "pointerup", "mouseup", "click"]) on(window, t, onPickPress, true);
+
+  // ----- hover outline: only while the bar is open or ⌥ is held -----
+  let pickRaf = 0;
+  let pickXY = null;
+  let outlined = null;
+  function updatePick() {
+    const on = barReady && (barPick || altHeld) && !edit?.active();
+    if (on === pickOn) return;
+    pickOn = on;
+    if (!on) showOutline(null);
+  }
+  function showOutline(n) {
+    outlined = n;
+    if (!n) return void (barOutline.style.display = "none");
+    const r = n.getBoundingClientRect();
+    Object.assign(barOutline.style, { display: "block", left: `${r.left}px`, top: `${r.top}px`, width: `${r.width}px`, height: `${r.height}px` });
+  }
+  function pickAt(x, y) {
+    pickXY = [x, y];
+    if (pickRaf) return;
+    pickRaf = requestAnimationFrame(() => {
+      pickRaf = 0;
+      if (!pickOn || !pickXY) return;
+      const m = mediaAt(pickXY[0], pickXY[1]);
+      showOutline(m && bigEnough(m) ? m : null);
+    });
+  }
+  on(window, "scroll", () => outlined && showOutline(outlined), { passive: true, capture: true });
+  const setAlt = (on) => {
+    if (altHeld === on) return;
+    altHeld = on;
+    updatePick();
+    syncMoves();
+  };
+
+  // ----- the bottom edge -----
+  let edgeTimer = 0;
+  let edgeNear = false;
+  function edgeAt(x, y) {
+    const near = y >= innerHeight - EDGE && Math.abs(x - innerWidth / 2) <= EDGE_HALF;
+    edgeNear = near;
+    if (near) {
+      if (!barOpen && !edgeTimer && !edit?.active())
+        edgeTimer = setTimeout(() => {
+          edgeTimer = 0;
+          if (edgeNear && !barOpen && !document.fullscreenElement) {
+            hoverOpened = true;
+            openBar();
+          }
+        }, EDGE_DWELL);
+      return;
+    }
+    clearTimeout(edgeTimer);
+    edgeTimer = 0;
+    if (!hoverOpened || !barOpen) return;
+    // Away from the bar it opened (above it by a margin, or well to the side): it folds, unless it's in use.
+    const top = innerHeight - 16 - (parseFloat(barFrame?.style.height) || 46) - 40;
+    if (y < top || Math.abs(x - innerWidth / 2) > EDGE_HALF + 64) {
+      hoverOpened = false;
+      tell({ t: "close", why: "leave" });
+    }
+  }
+  // ----- pointer moves: listened to only while they can matter -----
+  // The bar is open (hover outlines; folding when the pointer leaves a bar it opened), ⌥ is held
+  // (outlines), or the pointer is over something that reaches down to where the bar opens: what it
+  // just entered (mouseover, once per element) is near the bottom, or a box that covers that edge.
+  // Anywhere else on the page there's no mousemove listener at all.
+  const MOVE = { passive: true, capture: true };
+  const BAND = 120; // the pointer entering something this close to the bottom
+  let nearEdge = false;
+  let moving = false;
+  function onMove(e) {
+    if (!e.isTrusted || !live()) return;
+    if (e.altKey !== altHeld) setAlt(e.altKey);
+    if (barReady) edgeAt(e.clientX, e.clientY);
+    if (pickOn) pickAt(e.clientX, e.clientY);
+  }
+  function syncMoves() {
+    const want = !dead && barReady && (barOpen || altHeld || nearEdge);
+    if (want === moving) return;
+    moving = want;
+    if (want) addEventListener("mousemove", onMove, MOVE);
+    else removeEventListener("mousemove", onMove, MOVE);
+  }
+  // (each element's box read once until the page scrolls or resizes: no layout forced on every crossing)
+  let boxes = new WeakMap();
+  const forget = () => (boxes = new WeakMap());
+  function reachesEdge(e) {
+    if (e.clientY >= innerHeight - BAND || ours(e)) return true;
+    const t = e.target;
+    if (!(t instanceof Element)) return false;
+    let r = boxes.get(t);
+    if (!r) boxes.set(t, (r = t.getBoundingClientRect()));
+    return r.bottom >= innerHeight - EDGE && r.top < innerHeight && r.left <= innerWidth / 2 + EDGE_HALF && r.right >= innerWidth / 2 - EDGE_HALF;
+  }
+  on(window, "scroll", forget, { passive: true, capture: true });
+  on(window, "resize", forget, { passive: true });
+  on(
+    window,
+    "mouseover",
+    (e) => {
+      if (!e.isTrusted || !live()) return;
+      if (e.altKey !== altHeld) setAlt(e.altKey);
+      nearEdge = reachesEdge(e);
+      syncMoves();
+    },
+    MOVE,
+  );
+  on(
+    window,
+    "dragenter",
+    (e) => {
+      // Files dragged in: the bar opens to take them (they drop straight into it).
+      if (!e.isTrusted || !live()) return;
+      if (barReady && !barOpen && [...(e.dataTransfer?.types || [])].includes("Files")) {
+        hoverOpened = true;
+        openBar();
+      }
+    },
+    true,
+  );
+  on(window, "drop", (e) => e.isTrusted && hoverOpened && tell({ t: "close", why: "leave" }), true);
+
+  // ----- keys: backtick opens (unless you're typing in the page), Esc folds -----
+  function typingInPage(e) {
+    if (document.designMode === "on") return true;
+    let a = document.activeElement;
+    while (a?.shadowRoot?.activeElement) a = a.shadowRoot.activeElement;
+    for (const n of [e.composedPath?.()[0], e.target, a]) {
+      if (!(n instanceof Element)) continue;
+      if (n === barHost) return true; // Eye's own field (the inspector's HTML)
+      if (n.isContentEditable || n.closest(TYPING)) return true;
+    }
+    return false;
+  }
+  on(
+    window,
+    "keydown",
+    (e) => {
+      if (!e.isTrusted) return; // (a page's synthetic keys never open the bar or move focus)
+      if (e.key !== "Alt" && e.key !== "Escape" && e.key !== "`") return;
+      if (!live()) return; // Eye is gone: the key is the page's
+      if (e.key === "Alt") return setAlt(true);
+      if (e.key === "Escape") {
+        if (barOpen && !e.isComposing) tell({ t: "close", why: "esc" });
+        return;
+      }
+      if (e.key !== "`" || e.isComposing || e.repeat || e.altKey || e.ctrlKey || e.metaKey || e.shiftKey) return;
+      if (typingInPage(e)) return;
+      if (recOn) {
+        // (while Eye records, the backtick stops it)
+        e.preventDefault();
+        e.stopImmediatePropagation();
+        return void ask({ type: "rec:stop" }).catch(() => {});
+      }
+      if (document.fullscreenElement) return;
+      e.preventDefault();
+      e.stopImmediatePropagation();
+      openBar({ focus: true });
+    },
+    true,
+  );
+  on(window, "keyup", (e) => e.isTrusted && e.key === "Alt" && setAlt(false), true);
+  on(window, "blur", () => setAlt(false));
+  // While something is fullscreen (a video), and while Eye records, Eye draws nothing.
+  function syncHosts() {
+    barHost.style.display = document.fullscreenElement || recOn ? "none" : "block";
+  }
+  on(document, "fullscreenchange", () => {
+    syncHosts();
+    if (document.fullscreenElement && barOpen) tell({ t: "close", why: "fullscreen" });
+  });
+
+  // ----- recording: Eye out of the page, the bar told; click ripples if they're on -----
+  function setRec(on) {
+    if (!!on === recOn) return;
+    recOn = !!on;
+    if (recOn) {
+      giveFocusBack();
+      clearTimeout(edgeTimer);
+      edgeTimer = 0;
+      hoverOpened = false;
+      pendingOpen = null;
+      showOutline(null);
+    } else {
+      ripples?.host.remove();
+      ripples = null;
+    }
+    tell({ t: "rec", on: recOn });
+    syncHosts();
+    flushHeld(); // (what agents asked to show meanwhile, now)
+  }
+  // A click shows as a ring for a moment, in the recording (its own host: the <eye-ui> is hidden).
+  function ripple(e) {
+    if (!recOn || !settings.clickRipples || !e.isTrusted || e.button !== 0 || !live()) return;
+    if (!ripples) {
+      const rh = document.createElement("eye-ripples");
+      rh.style.cssText = "all:initial;position:fixed;inset:0;pointer-events:none;z-index:2147483647;";
+      const rr = rh.attachShadow({ mode: "closed" });
+      const css = document.createElement("style");
+      css.textContent = `
+        :host{all:initial}
+        .layer{position:fixed;inset:0;pointer-events:none}
+        .rp{position:fixed;width:40px;height:40px;margin:-20px 0 0 -20px;border-radius:50%;box-sizing:border-box;border:2px solid var(--eye-fg);box-shadow:0 0 0 1px var(--eye-bg),inset 0 0 0 1px var(--eye-bg);opacity:0;animation:rp 600ms var(--eye-ease,cubic-bezier(.2,.7,.2,1)) forwards}
+        @keyframes rp{0%{opacity:1;transform:scale(.5)}33%{opacity:1;transform:none}70%{opacity:1;transform:none}100%{opacity:0;transform:none}}
+        @media (prefers-reduced-motion:reduce){.rp{animation:rp-still 600ms steps(1,end) forwards}@keyframes rp-still{0%{opacity:1}100%{opacity:0}}}
+      `;
+      const layer = el("div", { class: "layer", "data-theme": matchMedia("(prefers-color-scheme: light)").matches ? "light" : "dark" });
+      rr.append(sheet("theme.css"), css, layer);
+      document.documentElement.append(rh);
+      ripples = { host: rh, layer };
+    }
+    const dot = el("div", { class: "rp" });
+    dot.style.left = `${e.clientX}px`;
+    dot.style.top = `${e.clientY}px`;
+    ripples.layer.append(dot);
+    dot.addEventListener("animationend", () => dot.remove(), { once: true });
+    setTimeout(() => dot.remove(), 1200);
+  }
+  on(window, "pointerdown", ripple, { capture: true, passive: true });
+  // (a page that loads while Eye records)
+  ask({ type: "rec:state" }).then((r) => r?.on && live() && setRec(true), () => {});
+  // A prerendered page gets its bar when it's shown (its 1.5 s wait would run out unseen).
+  if (document.prerendering) on(document, "prerenderingchange", () => makeFrame(), { once: true });
+  else makeFrame();
+
+  // ----- Send to Animate: Eye opened this tab as <Animate>/?from=eye#eye=<nonce> (see background.js) -----
+  // When Animate's page says it's ready, the worker hands this page the brief and the files (in chunks),
+  // and they go to the page as Files, in one message to this window; what Animate answers goes back to
+  // the worker, for the bar that asked. The worker gives nothing unless this is the origin the hand-off
+  // was opened for, in the tab it opened: on any other page (and without ?from=eye) nothing happens here.
+  // Animate says it's ready once; said before this script was there, animate-early.js heard it.
+  if (new URLSearchParams(location.search).get("from") === "eye") {
+    let step = "waiting"; // → "taking" → "sent" (Animate's answer is awaited) → "done"
+    // (only this window's own messages, from its own origin: no frame or other page is heard)
+    const fromPage = (e) => e.source === window && e.origin === location.origin && !!e.data && typeof e.data === "object" && e.data.v === 1;
+    const bytesOf = (b64) => {
+      const s = atob(String(b64 ?? ""));
+      const out = new Uint8Array(s.length);
+      for (let i = 0; i < s.length; i++) out[i] = s.charCodeAt(i);
+      return out;
+    };
+    const handOver = async () => {
+      const h = await ask({ type: "animate:pending" });
+      if (!h?.ok || !Array.isArray(h.files) || typeof h.nonce !== "string") return void (step = "done");
+      const files = [];
+      for (let i = 0; i < h.files.length; i++) {
+        const f = h.files[i];
+        const parts = []; // (each chunk a Blob as it comes: its bytes needn't stay in memory twice)
+        for (let n = 0; n < Math.min(Number(f.chunks) || 0, 1000); n++) parts.push(new Blob([bytesOf((await ask({ type: "animate:chunk", tabId: h.tabId, i, n })).data)]));
+        files.push(new File(parts, String(f.name || "file"), { type: String(f.mime || "") }));
+      }
+      if (!live()) return void (step = "done");
+      step = "sent";
+      window.postMessage({ type: "eye:animate", v: 1, nonce: h.nonce, brief: String(h.brief ?? ""), files }, location.origin);
+    };
+    const take = () => {
+      if (step !== "waiting" || !live()) return;
+      step = "taking";
+      handOver().catch(() => (step = "done"));
+    };
+    on(window, "message", (e) => {
+      if (!fromPage(e) || !live()) return;
+      const d = e.data;
+      if (d.type === "animate:ready") take();
+      else if (step === "sent" && d.type === "animate:accepted" && typeof d.filmId === "string") {
+        step = "done";
+        ask({ type: "animate:accepted", filmId: d.filmId.slice(0, 200) }).catch(() => {});
+      } else if (step === "sent" && d.type === "animate:refused" && typeof d.reason === "string") {
+        step = "done";
+        ask({ type: "animate:refused", reason: d.reason.slice(0, 40) }).catch(() => {});
+      }
+    });
+    if (globalThis.__eyeAnimateReady === true) take(); // (animate-early.js shares this script's world)
+  }
 
   chrome.runtime.onMessage.addListener((msg, _sender, reply) => {
+    // Taken off the page (Eye was reloaded): no answer at all, not even to ping, so a new copy gets injected.
+    if (dead) return;
     const run = async () => {
       switch (msg?.type) {
         case "ping":
           return { ok: true };
+        case "settings:changed":
+          if (msg.settings) settings = { ...settings, ...msg.settings };
+          return { ok: true };
         case "menu": {
+          // Chrome's shortcuts (⌥⇧E, ⌥⇧C), the panel's buttons, /edit and /code from elsewhere, and the right-click menu.
           const a = msg.action;
-          if (a === "eye-mode") return startEye(), { ok: true };
-          if (a === "pick-code") return startPick(), { ok: true };
-          if (a === "select-media") return startSelect(), { ok: true };
+          if (a === "eye-mode") return (await getEdit()).startEye(), { ok: true };
+          if (a === "pick-code") return (await getEdit()).startPick(), { ok: true };
           const clip = await clipFromMenu(msg.info || {});
-          if (a === "bin") await addToBin(clip);
-          else if (a === "ask") openComposer({ clips: clip.kind === "page" ? [] : [clip] });
-          else if (a === "send") openSend({ clips: [clip] });
+          // "Add to Eye bin": the worker keeps it (and says so over the bar); "Ask Eye about this": it's attached.
+          if (a === "bin") return { ok: true, clip };
+          if (a === "ask") {
+            const chip = menuChip(clip);
+            if (chip) attachChip(chip);
+            else openBar({ focus: true });
+          }
           return { ok: true };
         }
         case "tool":
           if (msg.name === "page_read") return pageRead(msg.args || {});
           if (msg.name === "page_edit") return pageEdit(msg.args || {});
           if (msg.name === "notify") {
-            toast(String(msg.args?.message || "").slice(0, 300));
-            return { text: "Shown to the person." };
+            // A line over the bar. (Nothing of Eye's shows while it records: the note waits, as agents' lines do.)
+            const how = note(msg.args?.message);
+            if (how === "shown") return { text: "Shown to the person." };
+            if (how === "held") return { text: recOn ? "Eye is recording; this will show when the recording ends." : "Eye's bar is still loading on this page; this will show once it's up." };
+            return { text: "Not shown: Eye's bar can't load on this page. Say it in your answer instead." };
           }
           throw new Error(`Unknown page tool ${msg.name}`);
+        case "shot:hide":
+          return (await getShots()).hide(!!msg.on);
+        case "rec":
+          setRec(!!msg.on);
+          // (painted before the worker goes on: the first frame of a recording has none of Eye in it)
+          await new Promise((r) => {
+            requestAnimationFrame(() => requestAnimationFrame(r));
+            setTimeout(r, 250);
+          });
+          return { ok: true };
+        case "bar:open":
+          // Chrome's "Open the bar" command: what the backtick does (while Eye records, it stops it).
+          if (recOn) await ask({ type: "rec:stop" });
+          else openBar({ focus: true });
+          return { ok: true };
+        case "shot:full": {
+          const sh = await getShots();
+          if (msg.op === "start") return sh.fullStart();
+          if (msg.op === "step") return sh.fullStep(Number(msg.i) || 0, Number(msg.y) || 0);
+          return sh.fullEnd();
+        }
         case "page:context":
           return pageContext();
         case "map:collect":
           return mapCollect();
-        case "agent:update":
-          renderRun(msg.run);
-          return { ok: true };
-        case "open-composer":
-          openComposer({ itemIds: msg.itemIds || [] });
-          return { ok: true };
         default:
           return { ok: false };
       }

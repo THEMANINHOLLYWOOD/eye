@@ -1,0 +1,394 @@
+/* Eye's bar (after inchipala.com's "Ask anything" bar): a 360×46 pill at the bottom
+   centre, chat lines floating above it, in bar.html (its own iframe in the page). Colours
+   are theme.css tokens only (the var() fallbacks are for a token that isn't there yet). */
+
+/* The iframe stays transparent: an iframe whose document's colour scheme differs from
+   its element's in the page is painted opaque, so both stay at the default. */
+html[data-eye-bar] {
+  color-scheme: normal !important;
+}
+/* While the worker captures this tab: nothing of the bar in the picture (bar.js, "bar:veil"). The whole
+   document goes see-through at once; it keeps its focus, so typing in the bar carries on. */
+html[data-eye-bar][data-veil] {
+  opacity: 0 !important;
+}
+html[data-eye-bar],
+html[data-eye-bar] body {
+  margin: 0;
+  height: 100%;
+  overflow: hidden;
+  background: transparent;
+}
+
+.eb {
+  --dur: var(--eye-dur, 180ms);
+  --ease: var(--eye-ease, cubic-bezier(0.2, 0.7, 0.2, 1));
+  --font: var(--eye-font, "DM Sans", system-ui, sans-serif);
+  position: fixed;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  box-sizing: border-box;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  font-family: var(--font);
+  font-size: 14.4px;
+  line-height: 1.35;
+  color: var(--eye-fg);
+  -webkit-font-smoothing: antialiased;
+  text-align: left;
+  pointer-events: none;
+}
+.eb[data-wait] {
+  visibility: hidden;
+}
+.eb *,
+.eb *::before,
+.eb *::after {
+  box-sizing: border-box;
+}
+.eb button {
+  font: inherit;
+  color: inherit;
+  background: none;
+  border: 0;
+  margin: 0;
+  padding: 0;
+  cursor: pointer;
+  -webkit-tap-highlight-color: transparent;
+}
+.eb button:focus-visible {
+  outline: 1px solid var(--eye-fg);
+  outline-offset: -1px;
+}
+
+/* ---------- chat lines ---------- */
+.lines {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 4px;
+  max-height: 300px;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  scrollbar-width: none;
+}
+.lines::-webkit-scrollbar {
+  display: none;
+}
+.lines:empty {
+  display: none;
+}
+.line {
+  max-width: 100%;
+  display: flex;
+  align-items: baseline;
+  gap: 10px;
+  padding: 6px 13px 7px;
+  border-radius: var(--eye-radius-card, 16px);
+  background: var(--eye-bg);
+  border: 1px solid var(--eye-hairline);
+  font-size: 14.4px;
+  letter-spacing: -0.005em;
+  pointer-events: auto;
+  transition:
+    opacity var(--dur) var(--ease),
+    transform var(--dur) var(--ease);
+}
+.line.enter {
+  animation: line-in var(--dur) var(--ease) both;
+}
+@keyframes line-in {
+  from {
+    opacity: 0;
+    transform: translateY(4px);
+  }
+}
+.line.faded {
+  opacity: 0;
+  transform: translateY(-3px);
+  pointer-events: none;
+}
+.line .nm {
+  flex: none;
+  font-size: 11px;
+  font-weight: 500;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: var(--eye-muted);
+}
+.line .tx {
+  min-width: 0;
+  overflow-wrap: anywhere;
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 3;
+  overflow: hidden;
+}
+.eb[data-focus] .line .tx {
+  display: block;
+}
+.line[data-kind="you"] .tx,
+.line[data-kind="system"] .tx {
+  color: var(--eye-muted);
+}
+.line .ans {
+  flex: none;
+  display: none;
+  gap: 6px;
+  color: var(--eye-muted);
+}
+/* yes · no only on an open bar (a folded one lets clicks through to the page); folded, a hint */
+.eb[data-open] .line[data-pending] .ans {
+  display: inline-flex;
+}
+.line .hint {
+  flex: none;
+  display: none;
+  color: var(--eye-muted);
+  font-size: 11px;
+  letter-spacing: 0.02em;
+}
+.eb:not([data-open]) .line[data-pending] .hint {
+  display: inline;
+}
+.line .ans button {
+  color: var(--eye-fg);
+  font-weight: 500;
+  padding: 0 2px;
+  border-radius: 4px;
+}
+.line .ans button:hover {
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+
+/* ---------- the list above the bar (who · completion · where to send) ---------- */
+.pop {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  padding: 5px;
+  max-height: 264px;
+  overflow-y: auto;
+  scrollbar-width: none;
+  background: var(--eye-bg);
+  border: 1px solid var(--eye-hairline);
+  border-radius: var(--eye-radius-card, 16px);
+  pointer-events: auto;
+  animation: pop-in var(--dur) var(--ease) both;
+}
+.pop[hidden] {
+  display: none;
+}
+@keyframes pop-in {
+  from {
+    opacity: 0;
+    transform: translateY(4px);
+  }
+}
+.row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  width: 100%;
+  min-height: 34px;
+  padding: 0 11px;
+  border-radius: 11px;
+  font-size: 14.4px;
+  text-align: left;
+}
+.row:hover,
+.row[aria-selected="true"] {
+  background: var(--eye-raise);
+}
+.row .gl {
+  flex: none;
+  width: 14px;
+  text-align: center;
+  color: var(--eye-muted);
+}
+.row .nm {
+  flex: none;
+  font-size: 11px;
+  font-weight: 500;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+}
+.row .ds {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--eye-muted);
+}
+
+/* ---------- the bar ---------- */
+.bar {
+  flex: none;
+  height: 46px;
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  padding: 0 7px 0 7px;
+  background: var(--eye-bg);
+  border: 1px solid var(--eye-hairline);
+  border-radius: var(--eye-radius-bar, 29px);
+  opacity: 0;
+  transform: translateY(6px) scale(0.97);
+  transform-origin: 50% 100%;
+  visibility: hidden;
+  pointer-events: none;
+  transition:
+    opacity var(--dur) var(--ease),
+    transform var(--dur) var(--ease),
+    visibility 0s linear var(--dur);
+}
+.eb[data-open] .bar {
+  opacity: 1;
+  transform: none;
+  visibility: visible;
+  pointer-events: auto;
+  transition:
+    opacity var(--dur) var(--ease),
+    transform var(--dur) var(--ease),
+    visibility 0s;
+}
+.eb[data-drop] .bar {
+  border-color: var(--eye-muted);
+}
+.who,
+.go {
+  flex: none;
+  height: 32px;
+  min-width: 32px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 7px;
+  border-radius: 16px;
+  color: var(--eye-muted);
+}
+.who {
+  padding: 0 9px;
+  font-size: 15px;
+  line-height: 1;
+}
+.who .nm {
+  font-size: 11px;
+  font-weight: 500;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  max-width: 76px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--eye-fg);
+}
+.who .gl {
+  font-size: 12px;
+}
+.go {
+  position: relative;
+  margin-left: 5px;
+  font-size: 15px;
+}
+/* a hairline before ↗, as inchipala.com's bar sets off its actions */
+.go::before {
+  content: "";
+  position: absolute;
+  left: -4px;
+  top: 9px;
+  bottom: 9px;
+  width: 1px;
+  background: var(--eye-hairline);
+}
+.who:hover,
+.go:hover,
+.who[aria-expanded="true"],
+.go[aria-expanded="true"] {
+  color: var(--eye-fg);
+  background: var(--eye-raise);
+}
+.chips {
+  flex: none;
+  display: flex;
+  gap: 4px;
+  max-width: 58%;
+  overflow: hidden;
+}
+.chips:empty {
+  display: none;
+}
+.chip {
+  flex: none;
+  height: 28px;
+  max-width: 116px;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 0 10px 0 4px;
+  border-radius: 14px;
+  background: var(--eye-raise);
+  border: 1px solid var(--eye-hairline);
+  color: var(--eye-fg);
+  font-size: 12px;
+  white-space: nowrap;
+  animation: pop-in var(--dur) var(--ease) both;
+}
+.chip img,
+.chip .k {
+  flex: none;
+  width: 20px;
+  height: 20px;
+  border-radius: 10px;
+}
+.chip img {
+  object-fit: cover;
+  background: var(--eye-hairline);
+}
+.chip .k {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  color: var(--eye-muted);
+  font-size: 11px;
+}
+.chip .lb {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.chip:hover {
+  border-color: var(--eye-muted);
+}
+.eb[data-sending] .chip {
+  opacity: 0.5;
+}
+.in {
+  flex: 1;
+  min-width: 40px;
+  height: 100%;
+  margin: 0;
+  padding: 0 8px;
+  border: 0;
+  outline: 0;
+  background: transparent;
+  color: var(--eye-fg);
+  caret-color: var(--eye-fg);
+  font: 400 14.4px/1 var(--font);
+  letter-spacing: -0.005em;
+}
+.in::placeholder {
+  color: var(--eye-muted);
+  opacity: 1;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .eb,
+  .eb * {
+    transition: none !important;
+    animation: none !important;
+  }
+}
